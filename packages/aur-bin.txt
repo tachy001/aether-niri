@@ -1,0 +1,4 @@
+# AUR 预编译二进制包 (严格遵循 *-bin 二进制优先，零漫长源码编译)
+mandara-bin
+skwir-full-bin
+ttf-jetbrains-maple-mono-nf-xx-xx

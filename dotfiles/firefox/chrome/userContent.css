@@ -1,0 +1,43 @@
+/* Dynamic dark minimalist Firefox Home / New Tab (accent: #7a4f80) */
+@-moz-document url("about:home"), url("about:newtab") {
+  body {
+    background-color: #14161e !important;
+    color: #e6edf7 !important;
+  }
+  .outer-wrapper {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 100vh !important;
+    padding: 0 !important;
+  }
+  .logo-and-wordmark-wrapper,
+  .discovery-stream,
+  .top-sites-list,
+  .personalize-button {
+    opacity: 0.15 !important;
+    transition: opacity 0.2s ease !important;
+  }
+  .personalize-button:hover {
+    opacity: 0.9 !important;
+  }
+  .logo-and-wordmark-wrapper {
+    display: none !important;
+  }
+  .search-wrapper {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .search-wrapper .search-handoff-button,
+  .search-wrapper input {
+    background-color: #232735 !important;
+    color: #e6edf7 !important;
+    border: 1px solid #454b5e !important;
+    border-radius: 999px !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28) !important;
+  }
+  .search-wrapper .search-handoff-button:hover,
+  .search-wrapper input:focus {
+    border-color: #d7a6dd !important;
+  }
+}

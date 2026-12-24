@@ -1,0 +1,23 @@
+// 输入设备：Shorin 手感 + ZEK 的 numlock 与 workspace-auto-back-and-forth
+input {
+    keyboard {
+        xkb {
+            // layout "us"
+        }
+        repeat-delay 250
+        repeat-rate 35
+        numlock
+    }
+
+    touchpad {
+        tap
+        natural-scroll
+    }
+
+    mouse {
+        accel-speed -0.15
+        accel-profile "flat"
+    }
+
+    workspace-auto-back-and-forth
+}

@@ -1,0 +1,41 @@
+layout {
+    background-color "transparent"
+    gaps 8
+    center-focused-column "never"
+
+    preset-column-widths {
+        proportion 0.33333
+        proportion 0.5
+        proportion 0.66667
+    }
+
+    default-column-width { proportion 0.5; }
+
+    focus-ring {
+        width 2
+        active-color "#7aa2f7"
+        inactive-color "#505050"
+    }
+
+    border {
+        off
+    }
+
+    shadow {
+        on
+        softness 16
+        spread 2
+        offset x=0 y=4
+        color "rgba(0, 0, 0, 0.42)"
+    }
+
+    tab-indicator {
+        width 6
+        gap 4
+        length total-proportion=0.5
+        position "left"
+        place-within-column
+    }
+
+    struts {}
+}

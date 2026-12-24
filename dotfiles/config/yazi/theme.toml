@@ -1,0 +1,49 @@
+# Dynamic dark-mode Yazi theme (accent: #7a4f80)
+[mgr]
+cwd = { fg = "#b8a3d6", bold = true }
+hovered = { fg = "#14161e", bg = "#d7a6dd", bold = true }
+preview_hovered = { underline = true }
+find_keyword = { fg = "#f9e2af", bold = true, italic = true, underline = true }
+find_position = { fg = "#cba6f7", bg = "reset", bold = true, italic = true }
+marker_copied = { fg = "#a6e3a1", bg = "#a6e3a1" }
+marker_cut = { fg = "#f38ba8", bg = "#f38ba8" }
+marker_marked = { fg = "#89dceb", bg = "#89dceb" }
+marker_selected = { fg = "#d7a6dd", bg = "#d7a6dd" }
+count_copied = { fg = "#14161e", bg = "#a6e3a1" }
+count_cut = { fg = "#14161e", bg = "#f38ba8" }
+count_selected = { fg = "#14161e", bg = "#d7a6dd" }
+border_symbol = "│"
+border_style = { fg = "#454b5e" }
+
+[tabs]
+active = { fg = "#14161e", bg = "#d7a6dd", bold = true }
+inactive = { fg = "#a6b2c6", bg = "#232735" }
+
+[mode]
+normal_main = { fg = "#14161e", bg = "#d7a6dd", bold = true }
+normal_alt = { fg = "#d7a6dd", bg = "#313647" }
+select_main = { fg = "#14161e", bg = "#e0aebc", bold = true }
+select_alt = { fg = "#e0aebc", bg = "#313647" }
+unset_main = { fg = "#14161e", bg = "#f38ba8", bold = true }
+unset_alt = { fg = "#f38ba8", bg = "#313647" }
+
+[status]
+overall = { fg = "#e6edf7", bg = "#232735" }
+sep_left = { open = "", close = "" }
+sep_right = { open = "", close = "" }
+progress_label = { fg = "#e6edf7", bold = true }
+progress_normal = { fg = "#d7a6dd", bg = "#313647" }
+progress_error = { fg = "#f38ba8", bg = "#313647" }
+
+[input]
+border = { fg = "#d7a6dd" }
+title = { fg = "#e6edf7" }
+value = { fg = "#e6edf7" }
+selected = { reversed = true }
+
+[help]
+on = { fg = "#89dceb" }
+run = { fg = "#e0aebc" }
+desc = { fg = "#a6b2c6" }
+hovered = { reversed = true, bold = true }
+footer = { fg = "#14161e", bg = "#d7a6dd" }

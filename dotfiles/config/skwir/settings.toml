@@ -1,0 +1,32 @@
+[core]
+later_plugins = true
+
+[plugin_groups.documents]
+enabled = true
+
+[plugin_groups.finding]
+enabled = true
+
+[plugin_groups.maps-models]
+enabled = true
+
+[plugin_groups.media]
+enabled = true
+
+[plugin_groups.remote]
+enabled = true
+
+[plugin_groups.tags-notes]
+enabled = true
+
+[plugin_groups.tools]
+enabled = true
+
+[reading]
+text_continuous = true
+width = "comfortable"
+
+[ui]
+colors_from = "skwir"
+fonts_from = "skwir"
+theme = "dark"

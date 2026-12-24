@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# niri-binds: Shorin 风格快捷键速查浮动面板（自动聚合 Niri 自定义 + Mandara 动态注入快捷键）
+
+MENU_WIDTH=96
+MENU_HEIGHT=26
+
+ITEMS=$(python3 - <<'PY'
+import re
+from pathlib import Path
+
+home = Path.home()
+rows = []
+seen = set()
+
+# 1. Read user keybinds with hotkey-overlay-title
+kb_file = home / ".config/niri/cfg/keybinds.kdl"
+if kb_file.exists():
+    for raw in kb_file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("//"):
+            continue
+        m = re.match(r'^(\S+)\s+hotkey-overlay-title="([^"]+)"', line)
+        if m:
+            key, desc = m.group(1), m.group(2)
+            rows.append((key, desc, "自定义"))
+            seen.add(key.lower())
+
+# 2. Read Mandara generated keybinds with friendly descriptions
+friendly = {
+    "launcher toggle": "程序启动器 Launcher (Mandara)",
+    "screenshot region": "区域截图 + 标注/OCR (Mandara)",
+    "screenshot screen": "全屏截图 (Mandara)",
+    "screenshot window": "窗口截图 (Mandara)",
+    "panel toggle clipboard": "剪贴板历史 Clipboard (Mandara)",
+    "theme mode toggle": "深浅主题切换 Theme Mode (Mandara)",
+    "wallpaper picker toggle": "壁纸选择器 Wallpaper (Mandara)",
+    "switcher next": "切换下一个窗口 Switcher (Mandara)",
+    "switcher prev": "切换上一个窗口 Switcher (Mandara)",
+    "audio mute-all toggle": "全局静音 Audio Mute",
+    "audio volume up": "增大音量 Volume Up",
+    "audio volume down": "减小音量 Volume Down",
+    "audio mic mute": "麦克风静音 Mic Mute",
+    "brightness up": "提高亮度 Brightness Up",
+    "brightness down": "降低亮度 Brightness Down",
+    "media play-pause": "播放/暂停 Media Play/Pause",
+    "media next": "下一曲 Media Next",
+    "media previous": "上一曲 Media Prev",
+}
+gen_file = home / ".config/mandara/generated/niri.kdl"
+if gen_file.exists():
+    in_binds = False
+    for raw in gen_file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line.startswith("binds {"):
+            in_binds = True
+            continue
+        if in_binds and line == "}":
+            in_binds = False
+            continue
+        if in_binds and line and not line.startswith("//"):
+            m = re.match(r'^(\S+)\s+\{\s*spawn\s+([^;]+);', line)
+            if m:
+                key = m.group(1)
+                if key.lower() in seen:
+                    continue
+                args = re.findall(r'"([^"]+)"', m.group(2))
+                cmd = " ".join(args[2:]) if len(args) > 2 and args[1] == "msg" else " ".join(args)
+                desc = friendly.get(cmd, f"Mandara: {cmd}")
+                rows.append((key, desc, "Mandara"))
+                seen.add(key.lower())
+
+# 3. Core Niri navigation summary
+extra = [
+    ("Mod+H/J/K/L 或 方向键", "切换列/窗口焦点 Focus", "窗口导航"),
+    ("Mod+Ctrl+H/J/K/L / A/D", "移动列/窗口位置 Move", "窗口导航"),
+    ("Mod+1..9 / Mod+Ctrl+1..9", "切换工作区 / 移动列到工作区 1-9", "工作区"),
+    ("Mod+U / Mod+I / PageUp/Down", "上下切换工作区", "工作区"),
+    ("Mod+Minus / Mod+Equal", "微调列宽 -5% / +5%", "尺寸"),
+    ("Mod+Shift+Minus / Equal", "微调窗口高 -5% / +5%", "尺寸"),
+    ("Mod+C / Mod+Ctrl+C", "居中当前列 / 居中可见列", "布局"),
+    ("Mod+Shift+X", "切换列标签页模式 Tabbed Column", "布局"),
+    ("Mod+Comma / Mod+Period", "合并窗口入列 / 移出列", "布局"),
+    ("Mod+Shift+P", "关闭显示器 Power Off Monitors", "电源"),
+]
+for k, d, g in extra:
+    rows.append((k, d, g))
+
+w_key = max(len(r[0]) for r in rows) if rows else 20
+for k, d, g in rows:
+    print(f"{k:<{w_key}}  │  [{g}] {d}")
+PY
+)
+
+if [[ -z "$ITEMS" ]]; then
+    exit 1
+fi
+
+TMP_LIST=$(mktemp /tmp/niri-binds.XXXXXX)
+printf '%s\n' "$ITEMS" > "$TMP_LIST"
+
+kitty --class "niri-hotkey-menu" --title "快捷键速查表 (Esc 退出)" \
+      -o remember_window_size=no -o initial_window_width=${MENU_WIDTH}c -o initial_window_height=${MENU_HEIGHT}c \
+      bash -c 'trap "rm -f \"$1\"" EXIT; fzf --reverse --prompt="󰌌 搜索快捷键 (Esc 退出): " --info=inline --border=none < "$1" >/dev/null' _ "$TMP_LIST"

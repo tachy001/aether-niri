@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+export XDG_CONFIG_HOME="$HOME/.local/share/dark-gtk-config"
+export GTK_THEME="adw-gtk3-dark"
+exec "$@"

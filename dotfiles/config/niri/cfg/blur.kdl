@@ -1,0 +1,21 @@
+blur {
+    passes 1
+    offset 2.2
+    noise 0.0
+    saturation 1.3
+}
+
+window-rule {
+    background-effect {
+        xray false
+        blur true
+    }
+}
+
+window-rule {
+    match is-floating=true
+    background-effect {
+        xray false
+        blur true
+    }
+}

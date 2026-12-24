@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# niri-pick: 提取 Niri 窗口信息并复制到剪贴板（基于 Kitty + fzf，零 fuzzel/rofi 依赖）
+set -u
+
+ACTION="${1:-focus}"
+
+notify_ok() {
+    command -v notify-send >/dev/null 2>&1 && notify-send "复制成功" "$1" -a "niri-pick" -i edit-copy
+}
+
+notify_err() {
+    command -v notify-send >/dev/null 2>&1 && notify-send "niri-pick 错误" "$1" -u critical -a "niri-pick" -i dialog-error
+    echo "Error: $1" >&2
+}
+
+if ! command -v wl-copy >/dev/null 2>&1; then
+    notify_err "缺少依赖: wl-clipboard"
+    exit 1
+fi
+
+extract_and_copy() {
+    local src="$1"
+    local mode="$2"
+    local output value label
+
+    output=$(niri msg "$src" 2>/dev/null)
+    [[ -z "$output" ]] && exit 0
+
+    case "$mode" in
+        all)
+            value="$output"; label="窗口完整信息" ;;
+        title)
+            value=$(printf '%s\n' "$output" | grep -Po 'Title: "\K.*(?=")')
+            label="窗口标题" ;;
+        appid)
+            value=$(printf '%s\n' "$output" | grep -Po 'App ID: "\K.*(?=")')
+            label="窗口 App ID" ;;
+        pid)
+            value=$(printf '%s\n' "$output" | grep -Po 'PID: \K\d+')
+            label="窗口 PID" ;;
+        *)
+            exit 1 ;;
+    esac
+
+    if [[ -z "$value" ]]; then
+        notify_err "未提取到有效内容 ($label)"
+        exit 1
+    fi
+
+    printf '%s' "$value" | wl-copy
+    notify_ok "已复制 ${label} 到剪贴板:\n${value}"
+}
+
+case "$ACTION" in
+    all|title|appid|pid)
+        extract_and_copy "pick-window" "$ACTION"
+        exit 0 ;;
+    focus|menu)
+        if [[ "$ACTION" == "focus" ]]; then
+            RAW_INFO=$(niri msg focused-window 2>/dev/null || true)
+            if [[ -z "$RAW_INFO" ]] || printf '%s' "$RAW_INFO" | grep -iq "no window is focused"; then
+                notify_err "当前没有聚焦窗口"
+                exit 0
+            fi
+        else
+            RAW_INFO=$(niri msg pick-window 2>/dev/null || true)
+            [[ -z "$RAW_INFO" ]] && exit 0
+        fi
+
+        WIN_APPID=$(printf '%s\n' "$RAW_INFO" | grep -Po 'App ID: "\K.*(?=")' || true)
+        WIN_TITLE=$(printf '%s\n' "$RAW_INFO" | grep -Po 'Title: "\K.*(?=")' || true)
+        WIN_PID=$(printf '%s\n' "$RAW_INFO" | grep -Po 'PID: \K\d+' || true)
+
+        TMP_DATA=$(mktemp /tmp/niri-pick.XXXXXX)
+        printf '%s\n' "$RAW_INFO" > "$TMP_DATA"
+
+        kitty --class "niri-pick-menu" --title "提取窗口信息 (niri-pick)" \
+              -o remember_window_size=no -o initial_window_width=76c -o initial_window_height=10c \
+              bash -c '
+                TMP_DATA="$1"; APPID="$2"; TITLE="$3"; PID="$4"
+                trap "rm -f \"$TMP_DATA\"" EXIT
+                choice=$(printf "appid\tApp ID : %s\ntitle\t标题   : %s\npid\tPID    : %s\nall\t完整信息 (原始输出)\n" \
+                    "$APPID" "$TITLE" "$PID" \
+                    | fzf --reverse --with-nth=2.. --delimiter="\t" --prompt="󰆏 复制窗口属性: " --info=hidden --border=none)
+                [[ -z "$choice" ]] && exit 0
+                key="${choice%%$'\''\t'\''*}"
+                case "$key" in
+                    appid) val="$APPID"; lbl="窗口 App ID" ;;
+                    title) val="$TITLE"; lbl="窗口标题" ;;
+                    pid)   val="$PID";   lbl="窗口 PID" ;;
+                    all)   val="$(cat "$TMP_DATA")"; lbl="窗口完整信息" ;;
+                    *) exit 0 ;;
+                esac
+                [[ -z "$val" ]] && exit 0
+                printf "%s" "$val" | wl-copy
+                command -v notify-send >/dev/null 2>&1 && notify-send "复制成功" "已复制 ${lbl} 到剪贴板:\n${val}" -a "niri-pick" -i edit-copy
+              ' _ "$TMP_DATA" "$WIN_APPID" "$WIN_TITLE" "$WIN_PID"
+        ;;
+    *)
+        echo "用法: niri-pick [focus|menu|all|title|appid|pid]" >&2
+        exit 1 ;;
+esac

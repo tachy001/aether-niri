@@ -1,0 +1,11 @@
+// 单实例启动 Mandara Shell（截图快门声/剪贴板/OSD/通知/Polkit/Idle 均由 Mandara 统一接管）
+spawn-sh-at-startup "pgrep -x mandara >/dev/null || exec mandara"
+
+// 录屏与 Portal 环境同步（来自 shorin-dux-niri）
+spawn-sh-at-startup "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=niri LANG LANGUAGE LC_MESSAGES && /usr/lib/xdg-desktop-portal-gnome"
+
+// GNOME Tracker 修复
+spawn-sh-at-startup "systemctl --user set-environment XDG_SESSION_CLASS=user"
+
+// 允许 root 通过当前用户的 XWayland 打开图形窗口（如 btrfs-assistant / gparted）
+spawn-at-startup "xhost" "+si:localuser:root"

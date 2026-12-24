@@ -1,0 +1,37 @@
+// ============================================================================
+// Arch + Mandara + Niri 融合桌面主入口（Mandara 优先去重版）
+// 动效与通透 UI 取自 ZEK-niri；非重叠中文底座与手感取自 shorin-dux-niri
+// 光标、默认快捷键、边框渐变与图层规则统一由 Mandara generated/niri.kdl 接管
+// ============================================================================
+
+screenshot-path "~/Pictures/Screenshots/Niri-screenshots/%Y-%m-%d_%H-%M-%S.png"
+
+// 隐藏客户端装饰（CSD），让圆角与边框由 Niri 统一绘制
+prefer-no-csd
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+debug {
+    // 修复点击托盘图标无法激活窗口（来自 shorin-dux-niri）
+    // 刻意不硬编码 render-drm-device 或 disable-direct-scanout，保持跨显卡通用
+    honor-xdg-activation-with-invalid-serial
+}
+
+// ── 按严格顺序加载（后者覆盖前者） ──
+include "cfg/env.kdl"
+include "cfg/autostart.kdl"
+include "cfg/input.kdl"
+include "cfg/display.kdl"
+include "cfg/layout.kdl"
+include "cfg/animation.kdl"
+include "cfg/rules.kdl"
+include "cfg/keybinds.kdl"
+include "cfg/blur.kdl"
+
+// ── Mandara 自动生成的非破坏性 drop-in（绝对路径！） ──
+include optional=true "__HOME__/.config/mandara/generated/niri.kdl"
+
+// ── 用户私有最高优先级覆盖 ──
+include optional=true "cfg/custom__custom__.kdl"

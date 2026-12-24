@@ -1,0 +1,134 @@
+// 全局默认圆角、裁剪与磨砂透明度（浅色桌面高透高对比）
+window-rule {
+    geometry-corner-radius 10
+    clip-to-geometry true
+    opacity 0.86
+    draw-border-with-background false
+}
+
+window-rule {
+    match is-focused=false
+    opacity 0.78
+}
+
+// Kitty：窗口级不透明确保文字锐利，背景磨砂透明由 kitty.conf (0.78) 控制
+window-rule {
+    match app-id="kitty"
+    opacity 1.0
+    draw-border-with-background false
+}
+
+// Firefox：深色磨砂透明（继承全局 0.86 / 0.78）
+window-rule {
+    match app-id="firefox"
+    draw-border-with-background false
+}
+
+// GNOME 应用圆角与边框修复
+window-rule {
+    match app-id=r#"^org\.gnome\."#
+    draw-border-with-background false
+    geometry-corner-radius 10
+    clip-to-geometry true
+}
+
+// 音量控制默认半宽平铺
+window-rule {
+    match app-id=r#"^org\.pulseaudio\.pavucontrol$"#
+    match app-id=r#"^pavucontrol$"#
+    default-column-width { proportion 0.5; }
+    open-floating false
+}
+
+// Steam 好友列表窄栏与通知弹窗
+window-rule {
+    match app-id="steam" title="Friends List"
+    match app-id="steam" title="好友列表"
+    default-column-width { proportion 0.20; }
+}
+
+window-rule {
+    match app-id=r#"^steam$"# title=r#"^notificationtoasts_\d+_desktop$"#
+    default-floating-position x=10 y=10 relative-to="bottom-right"
+    open-focused false
+}
+
+// QQ 资料卡与天气弹窗不抢焦点
+window-rule {
+    match app-id="QQ" title="资料卡"
+    match app-id="QQ" title="天气"
+    open-focused false
+}
+
+// 临时浮动终端（Mod+Slash）与快捷键/窗口属性浮动菜单
+window-rule {
+    match app-id="quickterminal"
+    open-floating true
+    default-floating-position x=20 y=20 relative-to="top"
+}
+
+window-rule {
+    match app-id="niri-hotkey-menu"
+    open-floating true
+    opacity 0.94
+}
+
+window-rule {
+    match app-id="niri-pick-menu"
+    open-floating true
+    opacity 0.94
+}
+
+// 本机已装日常工具与中文弹窗默认浮动
+window-rule {
+    match app-id="imv"
+    match app-id="media_info"
+    match app-id="video2gif"
+    match app-id="floating-term"
+    match app-id="nm-connection-editor"
+    match app-id=r#"firefox$"# title="^Picture-in-Picture$"
+    match app-id="xdg-desktop-portal"
+    match app-id="org.gnome.clocks" title="时钟"
+    match app-id="fcitx" title="Fcitx5 Input Window"
+    match app-id="org.gnome.FileRoller"
+    match app-id=r#"^[Tt]hunar$"# title="文件操作进度"
+    match app-id="btrfs-assistant"
+    match app-id="io.github.shorin.proton_wrapper_configure"
+    match title="群聊的聊天记录"
+    match title="聊天记录"
+    match title="群相册"
+    match title="日历"
+    match title="重命名"
+    match title="Steam 设置"
+    match title="另存为"
+    open-floating true
+}
+
+// GPU Screen Recorder UI 无边框全屏
+window-rule {
+    match title="gsr ui"
+    open-fullscreen true
+    open-floating true
+    focus-ring {
+        off
+    }
+    shadow {
+        off
+    }
+}
+
+// 图片查看、画中画与视频播放器严格 100% 不透明
+window-rule {
+    match title="图片查看器"
+    match title="画中画"
+    match title="图片和视频"
+    match title="视频播放器"
+    match app-id=r#"firefox$"# title="^Picture-in-Picture$"
+    open-floating true
+    opacity 1.0
+}
+
+window-rule {
+    match app-id="mpv"
+    opacity 1.0
+}

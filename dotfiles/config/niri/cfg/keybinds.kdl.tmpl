@@ -1,0 +1,191 @@
+binds {
+    // ── 一、Mandara 扩展别名与快捷入口 ──
+    Mod+Z hotkey-overlay-title="程序启动器 Launcher" { spawn "mandara" "msg" "launcher" "toggle"; }
+    Mod+Shift+B hotkey-overlay-title="侧边栏 Sidebar" { spawn "mandara" "msg" "sidebar" "toggle"; }
+    Mod+Shift+M hotkey-overlay-title="通知中心 Notifications" { spawn "mandara" "msg" "sidebar" "tab" "open" "notifications"; }
+    Mod+M hotkey-overlay-title="右下角缩起/还原窗口 Corner Minimize" { spawn "__HOME__/.config/niri/scripts/niri-corner-minimize"; }
+    Mod+Ctrl+M hotkey-overlay-title="恢复最近缩起窗口 Restore Corner Window" { spawn "__HOME__/.config/niri/scripts/niri-corner-minimize" "--pop"; }
+    Mod+Alt+M hotkey-overlay-title="媒体控制面板 Media" { spawn "mandara" "msg" "panel" "toggle" "media"; }
+
+    Mod+F2 hotkey-overlay-title="Mandara 设置中心 Studio" { spawn "mandara" "studio"; }
+    Mod+Shift+W hotkey-overlay-title="Mandara 设置中心 Studio (Alt)" { spawn "mandara" "studio"; }
+    Mod+Shift+Slash hotkey-overlay-title="快捷键速查表 Hotkey Cheatsheet" { spawn "__HOME__/.config/niri/scripts/niri-binds"; }
+    Mod+Alt+Slash hotkey-overlay-title="Mandara 原生快捷键面板" { spawn "mandara" "msg" "keybinds" "toggle"; }
+
+    Mod+Alt+T hotkey-overlay-title="循环切换配色主题 Next Theme" { spawn "mandara" "msg" "theme" "next"; }
+    Mod+Alt+G hotkey-overlay-title="夜览护眼开关 Night Light" { spawn "mandara" "msg" "nightlight" "toggle"; }
+
+    Mod+X hotkey-overlay-title="电源菜单 Power Menu" { spawn "mandara" "msg" "session" "menu" "toggle"; }
+    Mod+Alt+L hotkey-overlay-title="锁屏 Lock Screen" { spawn "mandara" "msg" "lock"; }
+    Mod+Alt+P hotkey-overlay-title="安全锁屏并挂起 Suspend" { spawn "mandara" "msg" "session" "do" "suspend"; }
+
+    Mod+Alt+W hotkey-overlay-title="壁纸选择器 Wallpaper" { spawn "mandara" "msg" "wallpaper" "picker" "toggle"; }
+    Mod+Y hotkey-overlay-title="壁纸选择器 Wallpaper (Alt)" { spawn "mandara" "msg" "wallpaper" "picker" "toggle"; }
+    Mod+Shift+F10 hotkey-overlay-title="随机切换壁纸 Random Wallpaper" { spawn "mandara" "msg" "wallpaper" "random"; }
+    Mod+Alt+V hotkey-overlay-title="剪贴板 Clipboard (Alt)" { spawn "mandara" "msg" "panel" "toggle" "clipboard"; }
+    Mod+Shift+N hotkey-overlay-title="随手记 Notes" { spawn "mandara" "msg" "panel" "toggle" "notes"; }
+    Ctrl+Alt+Delete hotkey-overlay-title="进程监视器 Processes" { spawn "mandara" "msg" "panel" "toggle" "processes"; }
+    Mod+Alt+D hotkey-overlay-title="新建悬浮暂存架 Stash" { spawn "mandara" "msg" "stash" "new"; }
+    Mod+Shift+C hotkey-overlay-title="屏幕取色 Color Picker" { spawn "mandara" "msg" "color-picker" "pick"; }
+
+    Mod+Alt+A hotkey-overlay-title="区域截图 Screenshot Region" { spawn "mandara" "msg" "screenshot" "region"; }
+    Mod+Alt+Ctrl+A hotkey-overlay-title="窗口截图 Screenshot Window" { spawn "mandara" "msg" "screenshot" "window"; }
+    Mod+Alt+Ctrl+Shift+A hotkey-overlay-title="全屏截图 Screenshot Screen" { spawn "mandara" "msg" "screenshot" "screen"; }
+    Mod+F3 hotkey-overlay-title="录屏开关 Record Toggle" { spawn "mandara" "msg" "record" "toggle"; }
+    Mod+Shift+F3 hotkey-overlay-title="暂停/继续录屏 Record Pause" { spawn "mandara" "msg" "record" "pause-toggle"; }
+
+    // ── 二、日常应用 ──
+    Mod+F1 hotkey-overlay-title="重启输入法 Toggle Fcitx5" { spawn-sh "pkill fcitx5 || fcitx5"; }
+    Mod+F5 hotkey-overlay-title="快速存档 Quick Save" { spawn "quicksave"; }
+    Mod+F8 hotkey-overlay-title="快速读档 Quick Load" { spawn "quickload"; }
+    Mod+Slash hotkey-overlay-title="临时浮动终端 Quick Terminal" { spawn "kitty" "--single-instance" "--class" "quickterminal"; }
+    Mod+B hotkey-overlay-title="浏览器 Browser" { spawn "env" "GTK_THEME=adw-gtk3-dark" "firefox"; }
+    Mod+T hotkey-overlay-title="共享终端 Terminal" { spawn "kitty" "--single-instance"; }
+    Mod+Return hotkey-overlay-title="独立终端 New Terminal" { spawn "kitty"; }
+    Mod+P hotkey-overlay-title="提取窗口信息 Pick Window Info" { spawn "__HOME__/.config/niri/scripts/niri-pick" "focus"; }
+    Mod+E hotkey-overlay-title="文件管理器 File Manager" { spawn-sh "skwir || ~/.local/bin/dark-fm thunar || ~/.local/bin/dark-fm env GSK_RENDERER=gl nautilus --new-window"; }
+    Mod+Alt+E hotkey-overlay-title=null { spawn-sh "__HOME__/.local/bin/dark-fm env GSK_RENDERER=gl nautilus --new-window"; }
+
+    // ── 三、窗口、列、总览与工作区操作 ──
+    Mod+O hotkey-overlay-title="切换总览 Overview" repeat=false { toggle-overview; }
+    Mod+G hotkey-overlay-title="切换总览 Overview (Alt)" repeat=false { toggle-overview; }
+    Mod+Q hotkey-overlay-title="关闭窗口 Close Window" repeat=false { close-window; }
+    Mod+MouseMiddle { close-window; }
+    Alt+F4 hotkey-overlay-title="强制杀死窗口 Force Kill" repeat=false { spawn "__HOME__/.config/niri/scripts/niri-force-kill-window"; }
+    Alt+Shift+F4 hotkey-overlay-title="强制杀死进程树 Force Kill Tree" repeat=false { spawn "__HOME__/.config/niri/scripts/niri-force-kill-window" "-f"; }
+
+    Mod+Left hotkey-overlay-title=null { focus-column-left; }
+    Mod+Down { focus-window-down; }
+    Mod+Up { focus-window-up; }
+    Mod+Right { focus-column-right; }
+    Mod+H { focus-column-left; }
+    Mod+J { focus-window-down; }
+    Mod+K { focus-window-up; }
+    Mod+L { focus-column-right; }
+
+    Mod+Ctrl+Left hotkey-overlay-title=null { move-column-left; }
+    Mod+Ctrl+Right hotkey-overlay-title=null { move-column-right; }
+    Mod+Ctrl+H { move-column-left; }
+    Mod+Ctrl+J { move-window-down; }
+    Mod+Ctrl+K { move-window-up; }
+    Mod+Ctrl+L { move-column-right; }
+    Mod+Ctrl+A { move-column-left; }
+    Mod+Ctrl+D { move-column-right; }
+    Mod+S { move-window-down; }
+    Mod+W { move-window-up; }
+
+    Mod+Home { focus-column-first; }
+    Mod+End { focus-column-last; }
+    Mod+Ctrl+Home { move-column-to-first; }
+    Mod+Ctrl+End { move-column-to-last; }
+
+    Mod+Shift+Left { focus-monitor-left; }
+    Mod+Shift+Down { focus-monitor-down; }
+    Mod+Shift+Up { focus-monitor-up; }
+    Mod+Shift+Right { focus-monitor-right; }
+    Mod+Shift+H { focus-monitor-left; }
+    Mod+Shift+J { focus-monitor-down; }
+    Mod+Shift+K { focus-monitor-up; }
+    Mod+Shift+L { focus-monitor-right; }
+
+    Mod+Shift+Ctrl+Left { move-column-to-monitor-left; }
+    Mod+Shift+Ctrl+Down { move-column-to-monitor-down; }
+    Mod+Shift+Ctrl+Up { move-column-to-monitor-up; }
+    Mod+Shift+Ctrl+Right { move-column-to-monitor-right; }
+    Mod+Shift+Ctrl+H { move-column-to-monitor-left; }
+    Mod+Shift+Ctrl+J { move-column-to-monitor-down; }
+    Mod+Shift+Ctrl+K { move-column-to-monitor-up; }
+    Mod+Shift+Ctrl+L { move-column-to-monitor-right; }
+    Mod+Shift+Ctrl+A { move-column-to-monitor-left; }
+    Mod+Shift+Ctrl+S { move-column-to-monitor-down; }
+    Mod+Shift+Ctrl+W { move-column-to-monitor-up; }
+    Mod+Shift+Ctrl+D { move-column-to-monitor-right; }
+
+    Mod+Shift+Alt+W { move-workspace-to-monitor-up; }
+    Mod+Shift+Alt+S { move-workspace-to-monitor-down; }
+    Mod+Shift+Alt+D { move-workspace-to-monitor-right; }
+    Mod+Shift+Alt+A { move-workspace-to-monitor-left; }
+    Mod+Shift+Alt+K { move-workspace-to-monitor-up; }
+    Mod+Shift+Alt+J { move-workspace-to-monitor-down; }
+    Mod+Shift+Alt+L { move-workspace-to-monitor-right; }
+    Mod+Shift+Alt+H { move-workspace-to-monitor-left; }
+    Mod+Shift+Alt+Up { move-workspace-to-monitor-up; }
+    Mod+Shift+Alt+Down { move-workspace-to-monitor-down; }
+    Mod+Shift+Alt+Right { move-workspace-to-monitor-right; }
+    Mod+Shift+Alt+Left { move-workspace-to-monitor-left; }
+
+    Mod+Shift+WheelScrollDown hotkey-overlay-title="切换工作区 Wheel Workspace" cooldown-ms=150 { focus-workspace-down; }
+    Mod+Shift+WheelScrollUp cooldown-ms=150 { focus-workspace-up; }
+    Mod+Ctrl+Shift+WheelScrollDown cooldown-ms=150 { move-column-to-workspace-down; }
+    Mod+Ctrl+Shift+WheelScrollUp cooldown-ms=150 { move-column-to-workspace-up; }
+    Mod+WheelScrollDown hotkey-overlay-title="滚轮切换列 Wheel Focus" { focus-column-right; }
+    Mod+WheelScrollUp { focus-column-left; }
+    Mod+Ctrl+WheelScrollDown { move-column-right; }
+    Mod+Ctrl+WheelScrollUp { move-column-left; }
+
+    Mod+BracketLeft { consume-or-expel-window-left; }
+    Mod+BracketRight { consume-or-expel-window-right; }
+    Mod+A hotkey-overlay-title="向左合并/移出窗口 Consume/Expel Left" { consume-or-expel-window-left; }
+    Mod+D hotkey-overlay-title="向右合并/移出窗口 Consume/Expel Right" { consume-or-expel-window-right; }
+    Mod+Comma { consume-window-into-column; }
+    Mod+Period { expel-window-from-column; }
+    Mod+Shift+A { consume-window-into-column; }
+    Mod+Shift+D { expel-window-from-column; }
+
+    Mod+Shift+X { toggle-column-tabbed-display; }
+    Mod+MouseForward { focus-window-up; }
+    Mod+MouseBack { focus-window-down; }
+
+    Mod+R hotkey-overlay-title="按预设切换宽度 Preset Width" { switch-preset-column-width; }
+    Mod+Shift+R { switch-preset-window-height; }
+    Mod+Ctrl+R { reset-window-height; }
+    Mod+F hotkey-overlay-title="最大化列 Maximize" { maximize-column; }
+    Mod+Alt+F hotkey-overlay-title="全屏 Fullscreen" { fullscreen-window; }
+    Mod+Ctrl+F { expand-column-to-available-width; }
+    Mod+C { center-column; }
+    Mod+Ctrl+C { center-visible-columns; }
+    Mod+Minus { set-column-width "-5%"; }
+    Mod+Equal { set-column-width "+5%"; }
+    Mod+Shift+Minus { set-window-height "-5%"; }
+    Mod+Shift+Equal { set-window-height "+5%"; }
+
+    Mod+V hotkey-overlay-title="切换浮动 Toggle Floating" { toggle-window-floating; }
+    Mod+N hotkey-overlay-title="切换浮动/平铺焦点" { switch-focus-between-floating-and-tiling; }
+    Alt+grave hotkey-overlay-title=null { switch-focus-between-floating-and-tiling; }
+    Mod+Alt+N hotkey-overlay-title=null { switch-focus-between-floating-and-tiling; }
+
+    Mod+Page_Down { focus-workspace-down; }
+    Mod+Page_Up { focus-workspace-up; }
+    Mod+U { focus-workspace-down; }
+    Mod+I { focus-workspace-up; }
+    Mod+Ctrl+U { move-column-to-workspace-down; }
+    Mod+Ctrl+I { move-column-to-workspace-up; }
+    Mod+Shift+Page_Down { move-workspace-down; }
+    Mod+Shift+Page_Up { move-workspace-up; }
+    Mod+Shift+U { move-workspace-down; }
+    Mod+Shift+I { move-workspace-up; }
+
+    Mod+1 { focus-workspace 1; }
+    Mod+2 { focus-workspace 2; }
+    Mod+3 { focus-workspace 3; }
+    Mod+4 { focus-workspace 4; }
+    Mod+5 { focus-workspace 5; }
+    Mod+6 { focus-workspace 6; }
+    Mod+7 { focus-workspace 7; }
+    Mod+8 { focus-workspace 8; }
+    Mod+9 { focus-workspace 9; }
+
+    Mod+Ctrl+1 { move-column-to-workspace 1; }
+    Mod+Ctrl+2 { move-column-to-workspace 2; }
+    Mod+Ctrl+3 { move-column-to-workspace 3; }
+    Mod+Ctrl+4 { move-column-to-workspace 4; }
+    Mod+Ctrl+5 { move-column-to-workspace 5; }
+    Mod+Ctrl+6 { move-column-to-workspace 6; }
+    Mod+Ctrl+7 { move-column-to-workspace 7; }
+    Mod+Ctrl+8 { move-column-to-workspace 8; }
+    Mod+Ctrl+9 { move-column-to-workspace 9; }
+
+    Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
+    Mod+Shift+E hotkey-overlay-title="退出 Niri Quit" { quit; }
+    Mod+Shift+P { power-off-monitors; }
+}

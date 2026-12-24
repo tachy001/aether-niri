@@ -1,0 +1,29 @@
+/* Dynamic dark translucent Firefox theme (accent: #7a4f80) */
+:root {
+  --toolbar-bgcolor: rgba(20, 22, 30, 0.88) !important;
+  --toolbar-color: #e6edf7 !important;
+  --lwt-accent-color: rgba(20, 22, 30, 0.90) !important;
+  --lwt-text-color: #e6edf7 !important;
+  --tab-selected-bgcolor: rgba(35, 39, 53, 0.92) !important;
+  --tab-selected-textcolor: #e6edf7 !important;
+  --toolbar-field-background-color: rgba(35, 39, 53, 0.92) !important;
+  --toolbar-field-color: #e6edf7 !important;
+  --toolbar-field-focus-background-color: #232735 !important;
+  --toolbar-field-focus-color: #e6edf7 !important;
+  --toolbar-field-border-color: #d7a6dd !important;
+  --focus-outline-color: #d7a6dd !important;
+  --arrowpanel-background: rgba(20, 22, 30, 0.94) !important;
+  --arrowpanel-color: #e6edf7 !important;
+  --arrowpanel-border-color: #454b5e !important;
+  --sidebar-background-color: rgba(20, 22, 30, 0.90) !important;
+  --sidebar-text-color: #e6edf7 !important;
+}
+#navigator-toolbox, #TabsToolbar, #nav-bar, #PersonalToolbar {
+  background-color: rgba(20, 22, 30, 0.86) !important;
+  color: #e6edf7 !important;
+  border-color: #454b5e !important;
+}
+.tab-background[selected="true"] {
+  background-color: rgba(35, 39, 53, 0.95) !important;
+  outline: 1px solid #d7a6dd !important;
+}

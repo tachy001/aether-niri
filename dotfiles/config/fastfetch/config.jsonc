@@ -1,0 +1,129 @@
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json",
+  "logo": {
+    "width": 25,
+    "color": {
+      "1": "bright_blue",
+      "2": "bright_cyan"
+    },
+    "padding": {
+      "top": 1,
+      "left": 2,
+      "right": 2
+    }
+  },
+  "display": {
+    "separator": " ",
+    "color": {
+      "title": "bright_blue",
+      "output": "default",
+      "keys": "bright_blue"
+    },
+    "percent": {
+      "color": {
+        "green": "bright_green",
+        "yellow": "bright_yellow",
+        "red": "bright_red"
+      }
+    }
+  },
+  "modules": [
+    "break",
+    {
+      "type": "os",
+      "key": "OS",
+      "keyColor": "bright_blue"
+    },
+    {
+      "type": "kernel",
+      "key": " ├   KER ",
+      "keyColor": "bright_blue"
+    },
+    {
+      "type": "packages",
+      "key": " ├   PAK ",
+      "format": "{all}",
+      "keyColor": "bright_blue"
+    },
+    {
+      "type": "command",
+      "key": " ├   AGE ",
+      "text": "birth_install=$(stat -c %W / 2>/dev/null || stat -f %B /); current=$(date +%s); days_difference=$(( (current - birth_install) / 86400 )); echo $days_difference days",
+      "keyColor": "bright_blue"
+    },
+    {
+      "type": "title",
+      "key": " └   USR ",
+      "keyColor": "bright_blue"
+    },
+    "break",
+    "break",
+    {
+      "type": "wm",
+      "key": "WM",
+      "keyColor": "bright_cyan"
+    },
+    {
+      "type": "de",
+      "key": " ├ 󱈹  DES ",
+      "keyColor": "bright_cyan"
+    },
+    {
+      "type": "shell",
+      "key": " ├   SHE ",
+      "keyColor": "bright_cyan"
+    },
+    {
+      "type": "terminal",
+      "key": " ├   TER ",
+      "keyColor": "bright_cyan"
+    },
+    {
+      "type": "terminalfont",
+      "key": " └   TFO ",
+      "keyColor": "bright_cyan"
+    },
+    "break",
+    "break",
+    {
+      "type": "host",
+      "key": "PC ",
+      "keyColor": "bright_magenta"
+    },
+    {
+      "type": "cpu",
+      "key": " ├   CPU ",
+      "keyColor": "bright_magenta"
+    },
+    {
+      "type": "memory",
+      "key": " ├   MEM ",
+      "keyColor": "bright_magenta"
+    },
+    {
+      "type": "swap",
+      "key": " ├   SWP ",
+      "keyColor": "bright_magenta"
+    },
+    {
+      "type": "gpu",
+      "key": " ├ 󰢮  GPU ",
+      "format": "{1} {2}",
+      "keyColor": "bright_magenta"
+    },
+    {
+      "type": "display",
+      "key": " ├   MON ",
+      "format": "{name} {width}x{height}@{refresh-rate} ",
+      "keyColor": "bright_magenta"
+    },
+    {
+      "type": "disk",
+      "key": " └ 󰋊  DIS ",
+      "keyColor": "bright_magenta"
+    },
+    "break",
+    "break",
+    "colors"
+  ]
+}

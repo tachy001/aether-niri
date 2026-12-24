@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""detect-and-adapt.py — Auto-detect display resolution, multi-monitor layout,
+GPU/CPU tier, and installed desktop apps to adapt Aether Niri (Mandara + Niri).
+
+MANDATORY STANDARD: Wayland output scale is unconditionally locked to 1.0 on ALL
+machines and ALL monitors. Resolution adaptation is performed strictly via UI
+component dimensions, fonts, icons, and gaps.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+PROFILES = {
+    "compact-768p": {
+        "bar_h": 30.0,
+        "bar_text": 0.92,
+        "bar_icon": 0.90,
+        "bar_edge": 6.0,
+        "bar_pad": 7.0,
+        "bar_space": 3.0,
+        "dock_icon": 34.0,
+        "dock_magnify": 1.32,
+        "dock_pad": 4.0,
+        "dock_space": 4.0,
+        "dock_margin": 4.0,
+        "dock_radius": 14.0,
+        "typo_scale": 0.92,
+        "gaps": 8,
+        "clock_scale": 0.82,
+        "fetch_scale": 0.80,
+        "beacon_w": 500.0,
+        "sidebar_w": 330.0,
+        "notif_w": 330.0,
+        "notif_scale": 0.92,
+        "osd_scale": 0.92,
+        "panel_scale": 0.90,
+        "kitty_font": 9.25,
+        "gtk_font_pt": 10,
+    },
+    "fhd-1080p": {
+        "bar_h": 34.0,
+        "bar_text": 1.0,
+        "bar_icon": 1.0,
+        "bar_edge": 8.0,
+        "bar_pad": 9.0,
+        "bar_space": 4.0,
+        "dock_icon": 44.0,
+        "dock_magnify": 1.38,
+        "dock_pad": 6.0,
+        "dock_space": 6.0,
+        "dock_margin": 6.0,
+        "dock_radius": 18.0,
+        "typo_scale": 1.0,
+        "gaps": 12,
+        "clock_scale": 1.0,
+        "fetch_scale": 0.95,
+        "beacon_w": 600.0,
+        "sidebar_w": 380.0,
+        "notif_w": 370.0,
+        "notif_scale": 1.0,
+        "osd_scale": 1.0,
+        "panel_scale": 1.0,
+        "kitty_font": 11.0,
+        "gtk_font_pt": 10,
+    },
+    "qhd-1440p": {
+        "bar_h": 40.0,
+        "bar_text": 1.12,
+        "bar_icon": 1.12,
+        "bar_edge": 10.0,
+        "bar_pad": 11.0,
+        "bar_space": 5.0,
+        "dock_icon": 52.0,
+        "dock_magnify": 1.40,
+        "dock_pad": 7.0,
+        "dock_space": 7.0,
+        "dock_margin": 8.0,
+        "dock_radius": 20.0,
+        "typo_scale": 1.18,
+        "gaps": 14,
+        "clock_scale": 1.16,
+        "fetch_scale": 1.10,
+        "beacon_w": 700.0,
+        "sidebar_w": 430.0,
+        "notif_w": 420.0,
+        "notif_scale": 1.14,
+        "osd_scale": 1.14,
+        "panel_scale": 1.12,
+        "kitty_font": 12.5,
+        "gtk_font_pt": 12,
+    },
+    "uhd-4k": {
+        "bar_h": 52.0,
+        "bar_text": 1.38,
+        "bar_icon": 1.35,
+        "bar_edge": 14.0,
+        "bar_pad": 14.0,
+        "bar_space": 7.0,
+        "dock_icon": 68.0,
+        "dock_magnify": 1.42,
+        "dock_pad": 9.0,
+        "dock_space": 8.0,
+        "dock_margin": 12.0,
+        "dock_radius": 24.0,
+        "typo_scale": 1.45,
+        "gaps": 20,
+        "clock_scale": 1.45,
+        "fetch_scale": 1.35,
+        "beacon_w": 880.0,
+        "sidebar_w": 520.0,
+        "notif_w": 500.0,
+        "notif_scale": 1.38,
+        "osd_scale": 1.38,
+        "panel_scale": 1.32,
+        "kitty_font": 15.0,
+        "gtk_font_pt": 14,
+    },
+}
+
+DOCK_CANDIDATES = [
+    "org.skwir.skwir",
+    "org.gnome.Nautilus",
+    "thunar",
+    "firefox",
+    "chromium",
+    "google-chrome",
+    "zen-browser",
+    "kitty",
+    "com.mitchellh.ghostty",
+    "Alacritty",
+    "com.microsoft.VSCode",
+    "code",
+    "dev.zed.Zed",
+    "linuxqq-wayland-fix",
+    "qq",
+    "wechat",
+    "org.telegram.desktop",
+    "vesktop",
+    "discord",
+    "steam",
+    "heroic",
+    "lx-music-desktop",
+    "spotify",
+    "io.github.Predidit.Kazumi",
+    "mpv",
+    "com.follow.clash",
+    "localsend",
+    "lceda-pro",
+    "com.obsproject.Studio",
+    "org.mandara.studio",
+]
+
+
+def detect_outputs():
+    """Return list of dicts: {name, width, height, refresh_hz, scale} (scale always 1.0)."""
+    outputs = []
+    if shutil.which("niri") and os.environ.get("WAYLAND_DISPLAY"):
+        try:
+            raw = subprocess.check_output(["niri", "msg", "--json", "outputs"], text=True, stderr=subprocess.DEVNULL)
+            data = json.loads(raw)
+            for name in sorted(data):
+                modes = data[name].get("modes") or []
+                if not modes:
+                    continue
+                best = max(modes, key=lambda m: (m["width"] * m["height"], m["refresh_rate"]))
+                w, h = int(best["width"]), int(best["height"])
+                rr = best["refresh_rate"]
+                hz = rr / 1000.0 if rr > 1000 else float(rr)
+                outputs.append({"name": name, "width": w, "height": h, "refresh_hz": hz, "scale": 1.0})
+        except Exception:
+            pass
+
+    if not outputs:
+        drm = Path("/sys/class/drm")
+        if drm.is_dir():
+            for conn in sorted(drm.glob("card*-*")):
+                status_file = conn / "status"
+                modes_file = conn / "modes"
+                if not (status_file.is_file() and modes_file.is_file()):
+                    continue
+                try:
+                    if status_file.read_text(encoding="utf-8").strip() != "connected":
+                        continue
+                    first_mode = modes_file.read_text(encoding="utf-8").splitlines()[0].strip()
+                    m = re.match(r"^(\d+)x(\d+)", first_mode)
+                    if m:
+                        name = re.sub(r"^card\d+-", "", conn.name)
+                        w, h = int(m.group(1)), int(m.group(2))
+                        outputs.append({"name": name, "width": w, "height": h, "refresh_hz": 60.0, "scale": 1.0})
+                except Exception:
+                    continue
+
+    if not outputs:
+        outputs.append({"name": "FALLBACK", "width": 1920, "height": 1080, "refresh_hz": 60.0, "scale": 1.0})
+    return outputs
+
+
+def pick_profile(height: int) -> str:
+    if height <= 820:
+        return "compact-768p"
+    if height <= 1150:
+        return "fhd-1080p"
+    if height <= 1650:
+        return "qhd-1440p"
+    return "uhd-4k"
+
+
+def detect_gpu_tier() -> str:
+    cpus = os.cpu_count() or 2
+    if cpus <= 2:
+        return "low"
+    try:
+        out = subprocess.check_output(["lspci"], text=True, stderr=subprocess.DEVNULL)
+        if re.search(r"(2nd Generation|3rd Generation|4th Generation|HD Graphics 2000|HD Graphics 3000|HD Graphics 4000|Sandy Bridge|Ivy Bridge)", out, re.I):
+            return "low"
+    except Exception:
+        pass
+    return "high"
+
+
+def detect_dock_apps(target_home: Path):
+    installed = set()
+    search_dirs = [
+        Path("/usr/share/applications"),
+        Path("/usr/local/share/applications"),
+        target_home / ".local/share/applications",
+    ]
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for f in d.glob("*.desktop"):
+            installed.add(f.stem)
+    pins = ["@launcher"]
+    for app_id in DOCK_CANDIDATES:
+        if app_id in installed and app_id not in pins:
+            pins.append(app_id)
+        if len(pins) >= 15:
+            break
+    return pins
+
+
+def replace_toml_section_key(text: str, section: str, key: str, value_str: str) -> str:
+    """Replace `key = ...` inside exact `[section]` header."""
+    pattern = re.compile(rf"(\[{re.escape(section)}\]\n(?:[^\[]*\n?)*)", re.MULTILINE)
+    m = pattern.search(text)
+    if not m:
+        return text
+    block = m.group(1)
+    key_pat = re.compile(rf"^({re.escape(key)}\s*=\s*).*$", re.MULTILINE)
+    if key_pat.search(block):
+        new_block = key_pat.sub(rf"\g<1>{value_str}", block, count=1)
+    else:
+        new_block = block.rstrip("\n") + f"\n{key} = {value_str}\n\n"
+    return text[:m.start()] + new_block + text[m.end():]
+
+
+def replace_widget_scale(text: str, widget_id: str, new_scale: float) -> str:
+    pat = re.compile(
+        rf'(id = "{re.escape(widget_id)}"[\s\S]*?\[desktop\.widgets\.items\.place\][\s\S]*?scale = )([0-9.]+)',
+        re.MULTILINE,
+    )
+    return pat.sub(rf"\g<1>{new_scale}", text, count=1)
+
+
+def update_gtk_font(ini_path: Path, pt: int):
+    if not ini_path.is_file():
+        return
+    txt = ini_path.read_text(encoding="utf-8")
+    if re.search(r"^gtk-font-name=", txt, re.MULTILINE):
+        txt = re.sub(r"^gtk-font-name=.*$", f"gtk-font-name=Inter Medium {pt}", txt, flags=re.MULTILINE)
+    else:
+        txt = txt.rstrip() + f"\ngtk-font-name=Inter Medium {pt}\n"
+    ini_path.write_text(txt, encoding="utf-8")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Auto-adapt Aether Niri dotfiles (mandatory scale 1.0)")
+    ap.add_argument("--target-home", default=str(Path.home()))
+    ap.add_argument("--profile", default="auto", choices=["auto", *PROFILES.keys()])
+    ap.add_argument("--gpu-tier", default="auto", choices=["auto", "low", "high"])
+    ap.add_argument("--display-mode", default="mandara", choices=["mandara", "static"])
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    target_home = Path(args.target_home).expanduser()
+    outputs = detect_outputs()
+    primary = outputs[0]
+    logical_w = primary["width"]
+    logical_h = primary["height"]
+    profile_name = pick_profile(logical_h) if args.profile == "auto" else args.profile
+    gpu_tier = detect_gpu_tier() if args.gpu_tier == "auto" else args.gpu_tier
+    p = PROFILES[profile_name]
+    dock_pins = detect_dock_apps(target_home)
+
+    print(f"[detect-and-adapt] Primary output: {primary['name']} {primary['width']}x{primary['height']}@{primary['refresh_hz']:.1f}Hz | MANDATORY scale 1.0 (logical {logical_w}x{logical_h})")
+    print(f"[detect-and-adapt] Profile: {profile_name} | GPU tier: {gpu_tier} | Display mode: {args.display_mode}")
+    print(f"[detect-and-adapt] Dock pinned ({len(dock_pins)}): {', '.join(dock_pins)}")
+    print(f"[detect-and-adapt] Metrics: bar_h={p['bar_h']}, dock_icon={p['dock_icon']}, typo={p['typo_scale']}, gaps={p['gaps']}, kitty_font={p['kitty_font']}, gtk_font_pt={p['gtk_font_pt']}, blur_passes={'1' if gpu_tier == 'low' else '2'}")
+
+    if args.dry_run:
+        print("[detect-and-adapt] Dry run — no files written.")
+        return
+
+    # 1. Update mandara/config.toml
+    mcfg = target_home / ".config/mandara/config.toml"
+    if mcfg.is_file():
+        t = mcfg.read_text(encoding="utf-8")
+        t = replace_toml_section_key(t, "bars.main", "height", str(p["bar_h"]))
+        t = replace_toml_section_key(t, "bars.main", "text_scale", str(p["bar_text"]))
+        t = replace_toml_section_key(t, "bars.main", "icon_scale", str(p["bar_icon"]))
+        t = replace_toml_section_key(t, "bars.main", "edge_gap", str(p["bar_edge"]))
+        t = replace_toml_section_key(t, "bars.main", "chip_padding", str(p["bar_pad"]))
+        t = replace_toml_section_key(t, "bars.main", "chip_spacing", str(p["bar_space"]))
+
+        t = replace_toml_section_key(t, "dock", "icon_size", str(p["dock_icon"]))
+        t = replace_toml_section_key(t, "dock", "magnify", str(p["dock_magnify"]))
+        t = replace_toml_section_key(t, "dock", "padding", str(p["dock_pad"]))
+        t = replace_toml_section_key(t, "dock", "spacing", str(p["dock_space"]))
+        t = replace_toml_section_key(t, "dock", "margin", str(p["dock_margin"]))
+        t = replace_toml_section_key(t, "dock", "radius", str(p["dock_radius"]))
+        pins_toml = "[\n" + "".join(f'    "{x}",\n' for x in dock_pins) + "]"
+        t = re.sub(r"(\[dock\]\n(?:[^\[]*\n?)*?pinned\s*=\s*)\[[^\]]*\]", rf"\g<1>{pins_toml}", t, count=1)
+
+        t = replace_toml_section_key(t, "typography", "scale", str(p["typo_scale"]))
+        t = replace_toml_section_key(t, "launcher.look", "beacon_width", str(p["beacon_w"]))
+        t = replace_toml_section_key(t, "sidebar", "width", str(p["sidebar_w"]))
+        t = replace_toml_section_key(t, "notifications", "width", str(p["notif_w"]))
+        t = replace_toml_section_key(t, "notifications", "scale", str(p["notif_scale"]))
+        t = replace_toml_section_key(t, "osd", "scale", str(p["osd_scale"]))
+        t = replace_toml_section_key(t, "panels", "width_scale", str(p["panel_scale"]))
+
+        if gpu_tier == "low":
+            t = replace_toml_section_key(t, "wallpaper", "picker_style", '"carousel"')
+            t = replace_toml_section_key(t, "wallpaper", "crossfade_ms", "300")
+            t = replace_toml_section_key(t, "wallpaper", "depth_effect", "false")
+        else:
+            t = replace_toml_section_key(t, "wallpaper", "picker_style", '"slices"')
+            t = replace_toml_section_key(t, "wallpaper", "crossfade_ms", "420")
+
+        t = replace_widget_scale(t, "depth-clock", p["clock_scale"])
+        t = replace_widget_scale(t, "sys-fetch", p["fetch_scale"])
+        mcfg.write_text(t, encoding="utf-8")
+
+    # 2. Update niri/cfg/layout.kdl
+    layout_kdl = target_home / ".config/niri/cfg/layout.kdl"
+    if layout_kdl.is_file():
+        lt = layout_kdl.read_text(encoding="utf-8")
+        lt = re.sub(r"^(\s*gaps\s+)\d+", rf"\g<1>{p['gaps']}", lt, flags=re.MULTILINE)
+        layout_kdl.write_text(lt, encoding="utf-8")
+
+    # 3. Update niri/cfg/blur.kdl based on GPU tier
+    blur_kdl = target_home / ".config/niri/cfg/blur.kdl"
+    if blur_kdl.is_file():
+        bt = blur_kdl.read_text(encoding="utf-8")
+        passes = "1" if gpu_tier == "low" else "2"
+        offset = "2.2" if gpu_tier == "low" else "2.0"
+        noise = "0.0" if gpu_tier == "low" else "0.01"
+        bt = re.sub(r"^(\s*passes\s+)\d+", rf"\g<1>{passes}", bt, flags=re.MULTILINE)
+        bt = re.sub(r"^(\s*offset\s+)[0-9.]+", rf"\g<1>{offset}", bt, flags=re.MULTILINE)
+        bt = re.sub(r"^(\s*noise\s+)[0-9.]+", rf"\g<1>{noise}", bt, flags=re.MULTILINE)
+        blur_kdl.write_text(bt, encoding="utf-8")
+
+    # 4. Update niri/cfg/display.kdl (MANDATORY scale 1.0 on ALL monitors)
+    display_kdl = target_home / ".config/niri/cfg/display.kdl"
+    if args.display_mode == "static" and primary["name"] != "FALLBACK":
+        lines = ["// 由 detect-and-adapt.py 生成 — 强制原生标准: scale 1.0（任何机器严禁修改）", ""]
+        next_x = 0
+        for o in outputs:
+            lines += [
+                f'output "{o["name"]}" {{',
+                f'    mode "{o["width"]}x{o["height"]}@{o["refresh_hz"]:.3f}"',
+                '    scale 1.0',
+                f'    position x={next_x} y=0',
+                "}",
+                "",
+            ]
+            next_x += o["width"]
+        display_kdl.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    elif display_kdl.parent.is_dir() and args.display_mode == "mandara":
+        display_kdl.write_text(
+            "// 显示器输出配置 — 强制原生标准: scale 1.0（所有显示器保持 1.0，严禁修改逻辑缩放）\n",
+            encoding="utf-8",
+        )
+
+    # 5. Update kitty/kitty.conf font_size
+    kitty_conf = target_home / ".config/kitty/kitty.conf"
+    if kitty_conf.is_file():
+        kt = kitty_conf.read_text(encoding="utf-8")
+        kt = re.sub(r"^font_size\s+[0-9.]+", f"font_size {p['kitty_font']}", kt, flags=re.MULTILINE)
+        kitty_conf.write_text(kt, encoding="utf-8")
+
+    # 6. Update GTK 3/4 font size (including isolated dark-gtk-config)
+    for ini in (
+        target_home / ".config/gtk-3.0/settings.ini",
+        target_home / ".config/gtk-4.0/settings.ini",
+        target_home / ".local/share/dark-gtk-config/gtk-3.0/settings.ini",
+        target_home / ".local/share/dark-gtk-config/gtk-4.0/settings.ini",
+    ):
+        update_gtk_font(ini, p["gtk_font_pt"])
+
+    print("[detect-and-adapt] Done.")
+
+
+if __name__ == "__main__":
+    main()

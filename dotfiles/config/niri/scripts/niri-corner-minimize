@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Shorin-style bottom-right corner stacked window minimize/restore for Niri (multi-resolution adaptive)."""
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STATE_FILE = Path("/tmp/niri-corner-minimize-stack.json")
+MAX_SLOTS = 5
+
+
+def niri_json(*args):
+    out = subprocess.check_output(["niri", "msg", "--json", *args], text=True)
+    return json.loads(out)
+
+
+def niri_action(*args):
+    subprocess.run(["niri", "msg", "action", *args], check=False)
+
+
+def load_stack(live_ids):
+    if not STATE_FILE.exists():
+        return []
+    try:
+        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            return []
+        return [item for item in data if item.get("id") in live_ids]
+    except Exception:
+        return []
+
+
+def save_stack(stack):
+    STATE_FILE.write_text(json.dumps(stack, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def get_active_output_size():
+    try:
+        outputs = niri_json("outputs")
+        ws_list = niri_json("workspaces")
+        focused_ws = next((w for w in ws_list if w.get("is_focused")), None)
+        out_name = focused_ws.get("output") if focused_ws else None
+        out = outputs.get(out_name) if out_name else next(iter(outputs.values()), None)
+        if out and out.get("logical"):
+            return int(out["logical"]["width"]), int(out["logical"]["height"])
+    except Exception:
+        pass
+    return 1920, 1080
+
+
+def calc_metrics(sw, sh):
+    """Compute resolution-proportional thumbnail width, margins, and stacking step."""
+    target_w = max(280, min(560, round(sw * 0.25)))
+    min_h = max(165, round(target_w * 0.52))
+    max_h = max(240, round(target_w * 0.78))
+    margin_r = max(12, round(sw * 0.01))
+    margin_b = max(54, round(sh * 0.072))
+    step = max(18, round(min(sw, sh) * 0.024))
+    return target_w, min_h, max_h, margin_r, margin_b, step
+
+
+def get_window_actual_size(wid, fallback_w, fallback_h):
+    try:
+        windows = niri_json("windows")
+        win = next((w for w in windows if w.get("id") == wid), None)
+        if win:
+            ws = (win.get("layout") or {}).get("window_size") or []
+            if len(ws) >= 2 and ws[0] and ws[1]:
+                return int(ws[0]), int(ws[1])
+    except Exception:
+        pass
+    return int(fallback_w), int(fallback_h)
+
+
+def place_in_corner(wid, slot, fallback_w, fallback_h):
+    sw, sh = get_active_output_size()
+    _, _, _, margin_r, margin_b, step = calc_metrics(sw, sh)
+    actual_w, actual_h = get_window_actual_size(wid, fallback_w, fallback_h)
+    x = max(8, int(sw - actual_w - margin_r - slot * step))
+    y = max(36, int(sh - actual_h - margin_b - slot * step))
+    niri_action("move-floating-window", "--id", str(wid), "-x", str(x), "-y", str(y))
+
+
+def restack_positions(stack):
+    sw, _ = get_active_output_size()
+    default_w = max(280, min(560, round(sw * 0.25)))
+    for idx, item in enumerate(stack):
+        slot = idx % MAX_SLOTS
+        place_in_corner(
+            item["id"],
+            slot,
+            item.get("mini_w", default_w),
+            item.get("mini_h", round(default_w * 0.62)),
+        )
+
+
+def restore_entry(entry):
+    wid = str(entry["id"])
+    if entry.get("was_floating"):
+        orig_w = entry.get("orig_w")
+        orig_h = entry.get("orig_h")
+        orig_x = entry.get("orig_x")
+        orig_y = entry.get("orig_y")
+        if orig_w:
+            niri_action("set-window-width", "--id", wid, str(int(orig_w)))
+        if orig_h:
+            niri_action("set-window-height", "--id", wid, str(int(orig_h)))
+        if orig_x is not None and orig_y is not None:
+            niri_action("move-floating-window", "--id", wid, "-x", str(int(orig_x)), "-y", str(int(orig_y)))
+    else:
+        niri_action("move-window-to-tiling", "--id", wid)
+        niri_action("reset-window-height", "--id", wid)
+        restore_w = entry.get("orig_tile_w") or entry.get("orig_w")
+        if restore_w:
+            niri_action("set-window-width", "--id", wid, str(int(restore_w)))
+
+
+def main():
+    pop_mode = "--pop" in sys.argv[1:]
+    windows = niri_json("windows")
+    live_ids = {w["id"] for w in windows}
+    stack = load_stack(live_ids)
+
+    if pop_mode:
+        if not stack:
+            return
+        entry = stack.pop()
+        save_stack(stack)
+        restore_entry(entry)
+        restack_positions(stack)
+        niri_action("focus-window", "--id", str(entry["id"]))
+        return
+
+    focused = niri_json("focused-window")
+    if not focused or "id" not in focused:
+        return
+    fid = focused["id"]
+
+    existing = next((item for item in stack if item.get("id") == fid), None)
+    if existing is not None:
+        stack = [item for item in stack if item.get("id") != fid]
+        save_stack(stack)
+        restore_entry(existing)
+        restack_positions(stack)
+        return
+
+    sw, sh = get_active_output_size()
+    target_w, min_h, max_h, _, _, _ = calc_metrics(sw, sh)
+
+    layout = focused.get("layout") or {}
+    win_size = layout.get("window_size") or [None, None]
+    tile_size = layout.get("tile_size") or [None, None]
+    pos = layout.get("tile_pos_in_workspace_view") or [None, None]
+    orig_w = win_size[0]
+    orig_h = win_size[1]
+    orig_tile_w = tile_size[0]
+
+    if orig_w and orig_h and orig_w > 0:
+        target_h = max(min_h, min(max_h, round(target_w * orig_h / orig_w)))
+    else:
+        target_h = round(target_w * 0.62)
+
+    entry = {
+        "id": fid,
+        "was_floating": bool(focused.get("is_floating")),
+        "orig_w": orig_w,
+        "orig_h": orig_h,
+        "orig_tile_w": orig_tile_w,
+        "orig_x": pos[0],
+        "orig_y": pos[1],
+        "mini_w": target_w,
+        "mini_h": target_h,
+    }
+    stack.append(entry)
+    save_stack(stack)
+
+    wid = str(fid)
+    niri_action("move-window-to-floating", "--id", wid)
+    niri_action("set-window-width", "--id", wid, str(target_w))
+    niri_action("set-window-height", "--id", wid, str(target_h))
+    time.sleep(0.06)
+
+    slot = (len(stack) - 1) % MAX_SLOTS
+    place_in_corner(fid, slot, target_w, target_h)
+
+
+if __name__ == "__main__":
+    main()
