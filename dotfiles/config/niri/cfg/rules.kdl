@@ -11,6 +11,13 @@ window-rule {
     opacity 0.78
 }
 
+// Mandara Studio 设置窗口：不透明 + 禁用全局磨砂叠加，确保调参流畅
+window-rule {
+    match app-id=r#"^org\.mandara\.studio$"#
+    opacity 1.0
+    draw-border-with-background false
+}
+
 // Kitty：窗口级不透明确保文字锐利，背景磨砂透明由 kitty.conf (0.78) 控制
 window-rule {
     match app-id="kitty"

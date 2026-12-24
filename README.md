@@ -36,7 +36,7 @@
 ## 一键安装
 
 ```bash
-git clone https://github.com/<your-username>/aether-niri.git
+git clone https://github.com/tachy001/aether-niri.git
 cd aether-niri
 
 # 先预演探测结果（不写入任何文件）

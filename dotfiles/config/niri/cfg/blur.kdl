@@ -19,3 +19,11 @@ window-rule {
         blur true
     }
 }
+
+// Mandara Studio 设置窗口禁用实时背景模糊，避免低功耗核显拖动/滚动卡顿
+window-rule {
+    match app-id=r#"^org\.mandara\.studio$"#
+    background-effect {
+        blur false
+    }
+}

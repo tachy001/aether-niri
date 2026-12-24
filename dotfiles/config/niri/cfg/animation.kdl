@@ -1,30 +1,31 @@
 animations {
+    // 统一弹簧手感：全系统一致的高响应、轻微阻尼收尾（与 Mandara motion 匹配）
     workspace-switch {
-        spring damping-ratio=0.72 stiffness=900 epsilon=0.0001
+        spring damping-ratio=0.92 stiffness=1100 epsilon=0.0001
     }
     window-open {
-        spring damping-ratio=0.72 stiffness=1000 epsilon=0.0001
+        spring damping-ratio=0.92 stiffness=1100 epsilon=0.0001
     }
     window-close {
-        spring damping-ratio=0.72 stiffness=1000 epsilon=0.0001
+        spring damping-ratio=0.92 stiffness=1100 epsilon=0.0001
     }
     horizontal-view-movement {
-        spring damping-ratio=0.72 stiffness=1000 epsilon=0.0001
+        spring damping-ratio=0.92 stiffness=1100 epsilon=0.0001
     }
     window-movement {
-        spring damping-ratio=1.0 stiffness=1300 epsilon=0.0001
+        spring damping-ratio=0.92 stiffness=1100 epsilon=0.0001
     }
     window-resize {
-        spring damping-ratio=1.0 stiffness=1500 epsilon=0.0001
+        spring damping-ratio=0.92 stiffness=1100 epsilon=0.0001
     }
     config-notification-open-close {
-        spring damping-ratio=0.72 stiffness=1500 epsilon=0.001
+        spring damping-ratio=0.92 stiffness=1100 epsilon=0.001
     }
     screenshot-ui-open {
-        duration-ms 180
-        curve "ease-out-quad"
+        duration-ms 160
+        curve "ease-out-cubic"
     }
     overview-open-close {
-        spring damping-ratio=1.0 stiffness=1400 epsilon=0.0001
+        spring damping-ratio=0.92 stiffness=1100 epsilon=0.0001
     }
 }
