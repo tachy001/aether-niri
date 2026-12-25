@@ -35,16 +35,14 @@ binds {
     Mod+Shift+F3 hotkey-overlay-title="暂停/继续录屏 Record Pause" { spawn "mandara" "msg" "record" "pause-toggle"; }
 
     // ── 二、日常应用 ──
-    Mod+F1 hotkey-overlay-title="重启输入法 Toggle Fcitx5" { spawn-sh "pkill fcitx5 || fcitx5"; }
-    Mod+F5 hotkey-overlay-title="快速存档 Quick Save" { spawn "quicksave"; }
-    Mod+F8 hotkey-overlay-title="快速读档 Quick Load" { spawn "quickload"; }
+    Mod+F1 hotkey-overlay-title="重启输入法 Toggle Fcitx5" { spawn-sh "command -v fcitx5 >/dev/null 2>&1 || exit 0; pkill -x fcitx5 2>/dev/null || true; for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do pgrep -x fcitx5 >/dev/null 2>&1 || break; sleep 0.1; done; pkill -9 -x fcitx5 2>/dev/null || true; exec fcitx5 -d"; }
     Mod+Slash hotkey-overlay-title="临时浮动终端 Quick Terminal" { spawn "kitty" "--single-instance" "--class" "quickterminal"; }
     Mod+B hotkey-overlay-title="浏览器 Browser" { spawn "env" "GTK_THEME=adw-gtk3-dark" "firefox"; }
     Mod+T hotkey-overlay-title="共享终端 Terminal" { spawn "kitty" "--single-instance"; }
     Mod+Return hotkey-overlay-title="独立终端 New Terminal" { spawn "kitty"; }
     Mod+P hotkey-overlay-title="提取窗口信息 Pick Window Info" { spawn "__HOME__/.config/niri/scripts/niri-pick" "focus"; }
-    Mod+E hotkey-overlay-title="文件管理器 File Manager" { spawn-sh "skwir || ~/.local/bin/dark-fm thunar || ~/.local/bin/dark-fm env GSK_RENDERER=gl nautilus --new-window"; }
-    Mod+Alt+E hotkey-overlay-title=null { spawn-sh "__HOME__/.local/bin/dark-fm env GSK_RENDERER=gl nautilus --new-window"; }
+    Mod+E hotkey-overlay-title="文件管理器 File Manager" { spawn-sh "if command -v skwir >/dev/null 2>&1; then exec skwir; elif command -v thunar >/dev/null 2>&1; then exec \"$HOME/.local/bin/dark-fm\" thunar; else exec \"$HOME/.local/bin/dark-fm\" env GSK_RENDERER=gl nautilus --new-window; fi"; }
+    Mod+Alt+E hotkey-overlay-title=null { spawn-sh "exec \"__HOME__/.local/bin/dark-fm\" env GSK_RENDERER=gl nautilus --new-window"; }
 
     // ── 三、窗口、列、总览与工作区操作 ──
     Mod+O hotkey-overlay-title="切换总览 Overview" repeat=false { toggle-overview; }

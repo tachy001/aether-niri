@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-(
-exec 9>/tmp/mandara-theme-reload.lock
-flock -n 9 || exit 0
+SYNC_MODE=false
+if [[ "${1:-}" == "--sync" ]]; then
+    SYNC_MODE=true
+fi
+
+run_reload() {
+LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/mandara-theme-reload-${UID:-$(id -u)}.lock"
+exec 9>"$LOCK_FILE"
+flock -n 9 || return 0
 python3 - <<'PY'
 import colorsys
 import re
@@ -92,25 +98,35 @@ starship_cfg = home / ".config/starship.toml"
 if starship_cfg.exists():
     text = starship_cfg.read_text(encoding="utf-8")
     text = re.sub(r'^palette\s*=\s*.*$', "palette = 'colors'", text, flags=re.MULTILINE)
-    palette_block = f"""[palettes.colors]
-mustard = '{yellow}'
-color_orange = '{primary}'
-color_fg0 = '{bg}'
-color_fg1 = '{fg}'
-color_purple = '{tertiary}'
-color_bg3 = '{bg_alt}'
-color_green = '{primary}'
-color_bg1 = '{bg_soft}'
-color_blue = '{accent2}'
-color_red = '{red}'
-color_aqua = '{secondary}'
-color_yellow = '{tertiary}'
-"""
-    pat = re.compile(r"\[palettes\.colors\]\n(?:[^\[]*\n?)*", re.MULTILINE)
-    if pat.search(text):
-        text = pat.sub(palette_block + "\n", text, count=1)
+    palette_lines = [
+        "[palettes.colors]\n",
+        f"mustard = '{yellow}'\n",
+        f"color_orange = '{primary}'\n",
+        f"color_fg0 = '{bg}'\n",
+        f"color_fg1 = '{fg}'\n",
+        f"color_purple = '{tertiary}'\n",
+        f"color_bg3 = '{bg_alt}'\n",
+        f"color_green = '{primary}'\n",
+        f"color_bg1 = '{bg_soft}'\n",
+        f"color_blue = '{accent2}'\n",
+        f"color_red = '{red}'\n",
+        f"color_aqua = '{secondary}'\n",
+        f"color_yellow = '{tertiary}'\n",
+    ]
+    lines = text.splitlines(keepends=True)
+    header_re = re.compile(r"^\s*\[palettes\.colors\]\s*(?:#.*)?$")
+    any_header_re = re.compile(r"^\s*\[")
+    start_idx = next((i for i, ln in enumerate(lines) if header_re.match(ln)), None)
+    if start_idx is not None:
+        end_idx = len(lines)
+        for j in range(start_idx + 1, len(lines)):
+            if any_header_re.match(lines[j]):
+                end_idx = j
+                break
+        lines = lines[:start_idx] + palette_lines + ["\n"] + lines[end_idx:]
+        text = "".join(lines)
     else:
-        text = text.rstrip() + "\n\n" + palette_block
+        text = text.rstrip() + "\n\n" + "".join(palette_lines)
     starship_cfg.write_text(text, encoding="utf-8")
 
 # 3. Yazi dark theme
@@ -238,8 +254,43 @@ if cava_conf.exists():
     cava_conf.write_text(ctxt, encoding="utf-8")
 
 # 6. Firefox dark translucent userChrome.css + dark Pywalfox colors.json
-ff_root = home / ".config/mozilla/firefox"
-if ff_root.is_dir():
+def collect_ff_profiles(home_dir: Path):
+    profiles = []
+    seen = set()
+    for ff_root in (home_dir / ".config/mozilla/firefox", home_dir / ".mozilla/firefox"):
+        if not ff_root.is_dir():
+            continue
+        ini = ff_root / "profiles.ini"
+        if ini.is_file():
+            path_val = None
+            is_rel = True
+            for raw_line in ini.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw_line.strip()
+                if line.startswith("["):
+                    if path_val:
+                        cand = (ff_root / path_val) if is_rel else Path(path_val)
+                        if cand.is_dir() and cand not in seen:
+                            seen.add(cand)
+                            profiles.append(cand)
+                    path_val = None
+                    is_rel = True
+                elif line.startswith("Path="):
+                    path_val = line.split("=", 1)[1].strip()
+                elif line.startswith("IsRelative="):
+                    is_rel = line.split("=", 1)[1].strip() != "0"
+            if path_val:
+                cand = (ff_root / path_val) if is_rel else Path(path_val)
+                if cand.is_dir() and cand not in seen:
+                    seen.add(cand)
+                    profiles.append(cand)
+        for prof in ff_root.iterdir():
+            if prof.is_dir() and "default-release" in prof.name and prof not in seen:
+                seen.add(prof)
+                profiles.append(prof)
+    return profiles
+
+ff_profiles = collect_ff_profiles(home)
+if ff_profiles:
     user_chrome = f"""/* Dynamic dark translucent Firefox theme (accent: {accent}) */
 :root {{
   --toolbar-bgcolor: rgba(20, 22, 30, 0.88) !important;
@@ -314,12 +365,11 @@ if ff_root.is_dir():
   }}
 }}
 """
-    for prof in ff_root.iterdir():
-        if prof.is_dir() and "default-release" in prof.name:
-            chrome_dir = prof / "chrome"
-            chrome_dir.mkdir(parents=True, exist_ok=True)
-            (chrome_dir / "userChrome.css").write_text(user_chrome, encoding="utf-8")
-            (chrome_dir / "userContent.css").write_text(user_content, encoding="utf-8")
+    for prof in ff_profiles:
+        chrome_dir = prof / "chrome"
+        chrome_dir.mkdir(parents=True, exist_ok=True)
+        (chrome_dir / "userChrome.css").write_text(user_chrome, encoding="utf-8")
+        (chrome_dir / "userContent.css").write_text(user_content, encoding="utf-8")
 
 wal_json = home / ".cache/wal/colors.json"
 wal_json.parent.mkdir(parents=True, exist_ok=True)
@@ -344,4 +394,10 @@ pkill -USR1 -x btop 2>/dev/null || true
 pkill -USR1 -x cava 2>/dev/null || true
 command -v pywalfox >/dev/null 2>&1 && (pywalfox update >/dev/null 2>&1 &)
 busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadAddonConfig s classicui >/dev/null 2>&1 || true
-) >/dev/null 2>&1 </dev/null &
+}
+
+if $SYNC_MODE; then
+    run_reload
+else
+    ( run_reload ) >/dev/null 2>&1 </dev/null &
+fi

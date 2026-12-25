@@ -1,6 +1,8 @@
 # Arch 官方仓库核心必装包 (pacman -S --needed)
 niri
 xwayland-satellite
+xorg-xhost
+xorg-xprop
 xdg-desktop-portal
 xdg-desktop-portal-gnome
 xdg-desktop-portal-gtk

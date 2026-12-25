@@ -155,22 +155,82 @@ DOCK_CANDIDATES = [
 ]
 
 
+_TRANSFORM_MAP = {
+    "normal": "normal",
+    "90": "90",
+    "_90": "90",
+    "180": "180",
+    "_180": "180",
+    "270": "270",
+    "_270": "270",
+    "flipped": "flipped",
+    "flipped90": "flipped-90",
+    "flipped_90": "flipped-90",
+    "flipped-90": "flipped-90",
+    "flipped180": "flipped-180",
+    "flipped_180": "flipped-180",
+    "flipped-180": "flipped-180",
+    "flipped270": "flipped-270",
+    "flipped_270": "flipped-270",
+    "flipped-270": "flipped-270",
+}
+
+
+def normalize_niri_transform(raw: str | None) -> str:
+    if not raw:
+        return "normal"
+    return _TRANSFORM_MAP.get(str(raw).strip().lower(), "normal")
+
+
 def detect_outputs():
-    """Return list of dicts: {name, width, height, refresh_hz, scale} (scale always 1.0)."""
+    """Return list of dicts: {name, width, height, logical_width, logical_height, refresh_hz, scale, transform} (scale always 1.0)."""
     outputs = []
     if shutil.which("niri") and os.environ.get("WAYLAND_DISPLAY"):
         try:
             raw = subprocess.check_output(["niri", "msg", "--json", "outputs"], text=True, stderr=subprocess.DEVNULL)
             data = json.loads(raw)
+            focused_name = None
+            try:
+                f_raw = subprocess.check_output(["niri", "msg", "--json", "focused-output"], text=True, stderr=subprocess.DEVNULL)
+                f_data = json.loads(f_raw)
+                if isinstance(f_data, dict):
+                    focused_name = f_data.get("name")
+            except Exception:
+                pass
             for name in sorted(data):
-                modes = data[name].get("modes") or []
-                if not modes:
+                info = data[name]
+                if not isinstance(info, dict):
                     continue
-                best = max(modes, key=lambda m: (m["width"] * m["height"], m["refresh_rate"]))
-                w, h = int(best["width"]), int(best["height"])
-                rr = best["refresh_rate"]
-                hz = rr / 1000.0 if rr > 1000 else float(rr)
-                outputs.append({"name": name, "width": w, "height": h, "refresh_hz": hz, "scale": 1.0})
+                current_mode_idx = info.get("current_mode")
+                logical = info.get("logical")
+                modes = info.get("modes") or []
+                if current_mode_idx is None or logical is None or not modes:
+                    continue
+                if isinstance(current_mode_idx, int) and 0 <= current_mode_idx < len(modes):
+                    active = modes[current_mode_idx]
+                    w, h = int(active["width"]), int(active["height"])
+                    rr = active["refresh_rate"]
+                    hz = rr / 1000.0 if rr > 1000 else float(rr)
+                else:
+                    w = int(logical.get("width", 1920))
+                    h = int(logical.get("height", 1080))
+                    hz = 60.0
+                transform = normalize_niri_transform(logical.get("transform"))
+                is_rotated = transform in ("90", "270", "flipped-90", "flipped-270")
+                logical_w = h if is_rotated else w
+                logical_h = w if is_rotated else h
+                outputs.append({
+                    "name": name,
+                    "width": w,
+                    "height": h,
+                    "logical_width": logical_w,
+                    "logical_height": logical_h,
+                    "refresh_hz": hz,
+                    "scale": 1.0,
+                    "transform": transform,
+                })
+            if focused_name and len(outputs) > 1:
+                outputs.sort(key=lambda o: 0 if o["name"] == focused_name else 1)
         except Exception:
             pass
 
@@ -190,12 +250,30 @@ def detect_outputs():
                     if m:
                         name = re.sub(r"^card\d+-", "", conn.name)
                         w, h = int(m.group(1)), int(m.group(2))
-                        outputs.append({"name": name, "width": w, "height": h, "refresh_hz": 60.0, "scale": 1.0})
+                        outputs.append({
+                            "name": name,
+                            "width": w,
+                            "height": h,
+                            "logical_width": w,
+                            "logical_height": h,
+                            "refresh_hz": 60.0,
+                            "scale": 1.0,
+                            "transform": "normal",
+                        })
                 except Exception:
                     continue
 
     if not outputs:
-        outputs.append({"name": "FALLBACK", "width": 1920, "height": 1080, "refresh_hz": 60.0, "scale": 1.0})
+        outputs.append({
+            "name": "FALLBACK",
+            "width": 1920,
+            "height": 1080,
+            "logical_width": 1920,
+            "logical_height": 1080,
+            "refresh_hz": 60.0,
+            "scale": 1.0,
+            "transform": "normal",
+        })
     return outputs
 
 
@@ -243,27 +321,196 @@ def detect_dock_apps(target_home: Path):
     return pins
 
 
+def _scan_line_state(line: str, bracket_depth: int, multiline_quote: str | None) -> tuple[int, str | None]:
+    """Update bracket depth and triple-quoted string state across a single TOML line."""
+    i = 0
+    n = len(line)
+    in_str = None
+    while i < n:
+        ch = line[i]
+        if multiline_quote is not None:
+            if multiline_quote == '"""' and ch == "\\":
+                i += 2
+                continue
+            if line[i:i + 3] == multiline_quote:
+                multiline_quote = None
+                i += 3
+                continue
+            i += 1
+            continue
+        if in_str is not None:
+            if ch == "\\" and in_str == '"':
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch == "#":
+            break
+        if line[i:i + 3] in ('"""', "'''"):
+            multiline_quote = line[i:i + 3]
+            i += 3
+            continue
+        if ch in ('"', "'"):
+            in_str = ch
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            bracket_depth -= 1
+        i += 1
+    return max(0, bracket_depth), multiline_quote
+
+
+def _bracket_delta(line: str) -> int:
+    """Return net square-bracket depth change outside strings and comments."""
+    depth, _ = _scan_line_state(line, 0, None)
+    return depth
+
+
+def _strip_toml_comment(line: str) -> str:
+    in_str = None
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_str is not None:
+            if ch == "\\" and in_str == '"':
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        else:
+            if ch == "#":
+                return line[:i]
+            if ch in ('"', "'"):
+                in_str = ch
+        i += 1
+    return line
+
+
+def _parse_table_header(line: str) -> tuple[str, str] | None:
+    """Parse a TOML `[table]` or `[[array.of.tables]]` header, supporting quoted keys."""
+    stripped = _strip_toml_comment(line).strip()
+    if stripped.startswith("[[") and stripped.endswith("]]"):
+        name = stripped[2:-2].strip()
+        if name:
+            return "[[", name
+    elif stripped.startswith("[") and stripped.endswith("]"):
+        name = stripped[1:-1].strip()
+        if name:
+            return "[", name
+    return None
+
+
+def _find_section_bounds(lines: list[str], section: str) -> tuple[int, int] | None:
+    """Return (header_index, end_index_exclusive) for exact `[section]`."""
+    start = None
+    depth = 0
+    ml_quote: str | None = None
+    for idx, line in enumerate(lines):
+        if depth == 0 and ml_quote is None:
+            hdr = _parse_table_header(line)
+            if hdr is not None:
+                kind, name = hdr
+                if start is None:
+                    if kind == "[" and name == section:
+                        start = idx
+                        continue
+                else:
+                    return start, idx
+        depth, ml_quote = _scan_line_state(line, depth, ml_quote)
+    if start is not None:
+        return start, len(lines)
+    return None
+
+
+def _replace_key_in_lines(lines: list[str], start: int, end: int, key: str, value_str: str) -> list[str]:
+    """Replace single- or multi-line `key = ...` inside lines[start:end], or insert if missing."""
+    key_re = re.compile(rf"^(\s*{re.escape(key)}\s*=\s*)(.*)$")
+    depth = 0
+    ml_quote: str | None = None
+    for idx in range(start + 1, end):
+        line = lines[idx]
+        if depth == 0 and ml_quote is None:
+            m = key_re.match(line)
+            if m:
+                prefix = m.group(1)
+                rhs = m.group(2)
+                val_end = idx + 1
+                vdepth, vml = _scan_line_state(rhs, 0, None)
+                while (vdepth > 0 or vml is not None) and val_end < end:
+                    vdepth, vml = _scan_line_state(lines[val_end], vdepth, vml)
+                    val_end += 1
+                newline = "\n" if lines[val_end - 1].endswith("\n") else ""
+                replacement = [f"{prefix}{value_str}{newline}"]
+                return lines[:idx] + replacement + lines[val_end:]
+        depth, ml_quote = _scan_line_state(line, depth, ml_quote)
+
+    insert_at = end
+    while insert_at > start + 1 and lines[insert_at - 1].strip() == "":
+        insert_at -= 1
+    return lines[:insert_at] + [f"{key} = {value_str}\n"] + lines[insert_at:]
+
+
 def replace_toml_section_key(text: str, section: str, key: str, value_str: str) -> str:
-    """Replace `key = ...` inside exact `[section]` header."""
-    pattern = re.compile(rf"(\[{re.escape(section)}\]\n(?:[^\[]*\n?)*)", re.MULTILINE)
-    m = pattern.search(text)
-    if not m:
+    """Replace `key = ...` inside exact `[section]` header using linear line scanning."""
+    lines = text.splitlines(keepends=True)
+    bounds = _find_section_bounds(lines, section)
+    if bounds is None:
         return text
-    block = m.group(1)
-    key_pat = re.compile(rf"^({re.escape(key)}\s*=\s*).*$", re.MULTILINE)
-    if key_pat.search(block):
-        new_block = key_pat.sub(rf"\g<1>{value_str}", block, count=1)
-    else:
-        new_block = block.rstrip("\n") + f"\n{key} = {value_str}\n\n"
-    return text[:m.start()] + new_block + text[m.end():]
+    new_lines = _replace_key_in_lines(lines, bounds[0], bounds[1], key, value_str)
+    return "".join(new_lines)
 
 
 def replace_widget_scale(text: str, widget_id: str, new_scale: float) -> str:
-    pat = re.compile(
-        rf'(id = "{re.escape(widget_id)}"[\s\S]*?\[desktop\.widgets\.items\.place\][\s\S]*?scale = )([0-9.]+)',
-        re.MULTILINE,
-    )
-    return pat.sub(rf"\g<1>{new_scale}", text, count=1)
+    """Update `scale` inside `[desktop.widgets.items.place]` for the matching widget id."""
+    lines = text.splitlines(keepends=True)
+    n = len(lines)
+    i = 0
+    depth = 0
+    ml_quote: str | None = None
+    id_re = re.compile(rf'^\s*id\s*=\s*"{re.escape(widget_id)}"\s*(?:#.*)?$')
+    while i < n:
+        if depth == 0 and ml_quote is None:
+            hdr = _parse_table_header(lines[i])
+            if hdr == ("[[", "desktop.widgets.items"):
+                item_end = n
+                j_depth = 0
+                j_ml: str | None = None
+                for j in range(i + 1, n):
+                    if j_depth == 0 and j_ml is None:
+                        hdr_j = _parse_table_header(lines[j])
+                        if hdr_j == ("[[", "desktop.widgets.items"):
+                            item_end = j
+                            break
+                    j_depth, j_ml = _scan_line_state(lines[j], j_depth, j_ml)
+                matched_id = any(id_re.match(lines[k]) for k in range(i + 1, item_end))
+                if matched_id:
+                    place_start = None
+                    place_end = item_end
+                    k_depth = 0
+                    k_ml: str | None = None
+                    for k in range(i + 1, item_end):
+                        if k_depth == 0 and k_ml is None:
+                            hdr_k = _parse_table_header(lines[k])
+                            if hdr_k is not None:
+                                if place_start is None and hdr_k == ("[", "desktop.widgets.items.place"):
+                                    place_start = k
+                                elif place_start is not None:
+                                    place_end = k
+                                    break
+                        k_depth, k_ml = _scan_line_state(lines[k], k_depth, k_ml)
+                    if place_start is not None:
+                        new_lines = _replace_key_in_lines(lines, place_start, place_end, "scale", str(new_scale))
+                        return "".join(new_lines)
+                i = item_end
+                depth = 0
+                ml_quote = None
+                continue
+        depth, ml_quote = _scan_line_state(lines[i], depth, ml_quote)
+        i += 1
+    return text
 
 
 def update_gtk_font(ini_path: Path, pt: int):
@@ -289,8 +536,8 @@ def main():
     target_home = Path(args.target_home).expanduser()
     outputs = detect_outputs()
     primary = outputs[0]
-    logical_w = primary["width"]
-    logical_h = primary["height"]
+    logical_w = primary.get("logical_width", primary["width"])
+    logical_h = primary.get("logical_height", primary["height"])
     profile_name = pick_profile(logical_h) if args.profile == "auto" else args.profile
     gpu_tier = detect_gpu_tier() if args.gpu_tier == "auto" else args.gpu_tier
     p = PROFILES[profile_name]
@@ -323,7 +570,7 @@ def main():
         t = replace_toml_section_key(t, "dock", "margin", str(p["dock_margin"]))
         t = replace_toml_section_key(t, "dock", "radius", str(p["dock_radius"]))
         pins_toml = "[\n" + "".join(f'    "{x}",\n' for x in dock_pins) + "]"
-        t = re.sub(r"(\[dock\]\n(?:[^\[]*\n?)*?pinned\s*=\s*)\[[^\]]*\]", rf"\g<1>{pins_toml}", t, count=1)
+        t = replace_toml_section_key(t, "dock", "pinned", pins_toml)
 
         t = replace_toml_section_key(t, "typography", "scale", str(p["typo_scale"]))
         t = replace_toml_section_key(t, "launcher.look", "beacon_width", str(p["beacon_w"]))
@@ -341,7 +588,8 @@ def main():
             t = replace_toml_section_key(t, "wallpaper", "picker_style", '"slices"')
             t = replace_toml_section_key(t, "wallpaper", "crossfade_ms", "420")
 
-        t = replace_widget_scale(t, "depth-clock", p["clock_scale"])
+        t = replace_toml_section_key(t, "wallpaper", "clock_scale", str(p["clock_scale"]))
+        t = replace_widget_scale(t, "clock-1", p["clock_scale"])
         t = replace_widget_scale(t, "sys-fetch", p["fetch_scale"])
         mcfg.write_text(t, encoding="utf-8")
 
@@ -375,10 +623,15 @@ def main():
                 f'    mode "{o["width"]}x{o["height"]}@{o["refresh_hz"]:.3f}"',
                 '    scale 1.0',
                 f'    position x={next_x} y=0',
+            ]
+            transform = normalize_niri_transform(o.get("transform"))
+            if transform != "normal":
+                lines.append(f'    transform "{transform}"')
+            lines += [
                 "}",
                 "",
             ]
-            next_x += o["width"]
+            next_x += o.get("logical_width", o["width"])
         display_kdl.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     elif display_kdl.parent.is_dir() and args.display_mode == "mandara":
         display_kdl.write_text(

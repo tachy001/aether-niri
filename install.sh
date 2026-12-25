@@ -42,14 +42,48 @@ while [[ $# -gt 0 ]]; do
         --skip-recommended) SKIP_RECOMMENDED=true ;;
         --with-skwir-mime) WITH_SKWIR_MIME=true ;;
         --clean-conflicts) CLEAN_CONFLICTS=true ;;
-        --profile) PROFILE="${2:-auto}"; shift ;;
-        --gpu-tier) GPU_TIER="${2:-auto}"; shift ;;
-        --display-mode) DISPLAY_MODE="${2:-mandara}"; shift ;;
+        --profile)
+            if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
+                echo "错误: --profile 需要参数值。" >&2; usage; exit 1
+            fi
+            PROFILE="$2"; shift ;;
+        --gpu-tier)
+            if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
+                echo "错误: --gpu-tier 需要参数值。" >&2; usage; exit 1
+            fi
+            GPU_TIER="$2"; shift ;;
+        --display-mode)
+            if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
+                echo "错误: --display-mode 需要参数值。" >&2; usage; exit 1
+            fi
+            DISPLAY_MODE="$2"; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "未知选项: $1" >&2; usage; exit 1 ;;
     esac
     shift
 done
+
+case "$PROFILE" in
+    auto|compact-768p|fhd-1080p|qhd-1440p|uhd-4k) ;;
+    *) echo "错误: 非法的 --profile 值: $PROFILE（可选: auto | compact-768p | fhd-1080p | qhd-1440p | uhd-4k）" >&2; exit 1 ;;
+esac
+
+case "$GPU_TIER" in
+    auto|low|high) ;;
+    *) echo "错误: 非法的 --gpu-tier 值: $GPU_TIER（可选: auto | low | high）" >&2; exit 1 ;;
+esac
+
+case "$DISPLAY_MODE" in
+    mandara|static) ;;
+    *) echo "错误: 非法的 --display-mode 值: $DISPLAY_MODE（可选: mandara | static）" >&2; exit 1 ;;
+esac
+
+require_python3() {
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "错误: 未检测到 python3。请先安装 Python（例如: sudo pacman -S python）后重试。" >&2
+        exit 1
+    fi
+}
 
 echo "========================================================"
 echo "  Aether Niri（澄空）· Mandara + Niri 混搭美化包安装器"
@@ -57,6 +91,7 @@ echo "  标准: 强制 scale 1.0 原生像素 · 浅色外壳 + 深色磨砂终�
 echo "========================================================"
 
 if $DRY_RUN; then
+    require_python3
     echo "[DRY-RUN] 预演分辨率与硬件自适应结果："
     python3 "$REPO_ROOT/scripts/detect-and-adapt.py" \
         --target-home "$HOME" \
@@ -68,22 +103,112 @@ if $DRY_RUN; then
     exit 0
 fi
 
+# 前置依赖预检（在确认与创建备份之前，避免失败时污染 ~/.last-aether-niri-backup）
+if $SKIP_PACKAGES || ! command -v pacman >/dev/null 2>&1; then
+    require_python3
+else
+    read_pkgs() { grep -vE '^\s*(#|$)' "$1" | xargs; }
+    MISSING_AUR_PKGS=""
+    while IFS= read -r pkg; do
+        pkg="${pkg%$'\r'}"
+        [[ -z "$pkg" || "$pkg" =~ ^[[:space:]]*# ]] && continue
+        if ! pacman -Qq "$pkg" >/dev/null 2>&1; then
+            MISSING_AUR_PKGS+=" $pkg"
+        fi
+    done < "$REPO_ROOT/packages/aur-bin.txt"
+    if [[ -n "$MISSING_AUR_PKGS" ]] && ! command -v yay >/dev/null 2>&1 && ! command -v paru >/dev/null 2>&1; then
+        echo "错误: 未检测到 yay 或 paru，且缺少 AUR 核心包:$MISSING_AUR_PKGS。请先安装 yay/paru 或使用 --skip-packages。" >&2
+        exit 1
+    fi
+fi
+
 if ! $YES; then
     read -r -p "即将备份现有配置并安装到 $HOME，是否继续？[y/N] " ans
     [[ "${ans,,}" == "y" || "${ans,,}" == "yes" ]] || { echo "已取消。"; exit 0; }
 fi
 
-# 1. 全量时间戳备份
+# 1. 全量时间戳备份 + 安装清单
 BACKUP_DIR="$HOME/backup-aether-niri-$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$BACKUP_DIR/config" "$BACKUP_DIR/local-bin"
-for p in niri mandara kitty fastfetch yazi btop cava fontconfig gtk-3.0 gtk-4.0 skwir xdg-desktop-portal fish/conf.d/mandara-niri.fish starship.toml mimeapps.list; do
-    if [ -e "$HOME/.config/$p" ]; then
-        mkdir -p "$BACKUP_DIR/config/$(dirname "$p")"
-        cp -a "$HOME/.config/$p" "$BACKUP_DIR/config/$p"
+mkdir -p "$BACKUP_DIR/files"
+CREATED_MANIFEST="$BACKUP_DIR/created-paths.txt"
+: > "$CREATED_MANIFEST"
+BACKED_UP_MANIFEST="$BACKUP_DIR/backed-up-paths.txt"
+: > "$BACKED_UP_MANIFEST"
+DISABLED_SERVICES="$BACKUP_DIR/disabled-services.txt"
+: > "$DISABLED_SERVICES"
+
+BACKUP_COMMITTED=false
+cleanup_uncommitted_backup() {
+    if ! $BACKUP_COMMITTED && [ -d "$BACKUP_DIR" ]; then
+        rm -rf "$BACKUP_DIR"
+    fi
+}
+trap cleanup_uncommitted_backup EXIT
+
+record_target() {
+    local rel="$1"
+    local src="$HOME/$rel"
+    if [ -e "$src" ] || [ -L "$src" ]; then
+        mkdir -p "$BACKUP_DIR/files/$(dirname "$rel")"
+        cp -a "$src" "$BACKUP_DIR/files/$rel"
+        echo "$rel" >> "$BACKED_UP_MANIFEST"
+    else
+        echo "$rel" >> "$CREATED_MANIFEST"
+    fi
+}
+
+for p in niri mandara kitty fastfetch yazi btop cava fontconfig gtk-3.0 gtk-4.0 skwir xdg-desktop-portal fish/conf.d/mandara-niri.fish starship.toml; do
+    record_target ".config/$p"
+done
+if $WITH_SKWIR_MIME; then
+    record_target ".config/mimeapps.list"
+fi
+record_target ".local/bin/dark-fm"
+record_target ".local/share/dark-gtk-config"
+record_target ".cache/wal/colors.json"
+for dname in thunar.desktop org.gnome.Nautilus.desktop firefox.desktop; do
+    if [ -f "/usr/share/applications/$dname" ]; then
+        record_target ".local/share/applications/$dname"
     fi
 done
-[ -e "$HOME/.local/bin/dark-fm" ] && cp -a "$HOME/.local/bin/dark-fm" "$BACKUP_DIR/local-bin/"
-echo "$BACKUP_DIR" > "$HOME/.last-aether-niri-backup"
+for wp in "$ASSETS"/wallpapers/default-wallpaper.*; do
+    [ -f "$wp" ] && record_target "Pictures/Wallpapers/$(basename "$wp")"
+done
+
+# 收集并备份所有将被注入的 Firefox profile 文件（同时支持 profiles.ini 与 *default-release* 目录）
+collect_ff_profiles() {
+    local ff_root prof
+    {
+        for ff_root in "$HOME/.config/mozilla/firefox" "$HOME/.mozilla/firefox"; do
+            if [ -f "$ff_root/profiles.ini" ]; then
+                awk -F= '
+                    { sub(/\r$/, "") }
+                    /^\[Profile/ { if (path != "") print (is_rel == "0" ? path : root "/" path); path=""; is_rel="1" }
+                    /^Path=/ { path=$2 }
+                    /^IsRelative=/ { is_rel=$2 }
+                    END { if (path != "") print (is_rel == "0" ? path : root "/" path) }
+                ' root="$ff_root" "$ff_root/profiles.ini"
+            fi
+            if [ -d "$ff_root" ]; then
+                for prof in "$ff_root"/*default-release*; do
+                    [ -d "$prof" ] && printf '%s\n' "$prof"
+                done
+            fi
+        done
+    } | sort -u
+}
+
+while IFS= read -r prof; do
+    if [ -d "$prof" ]; then
+        rel_prof="${prof#"$HOME"/}"
+        if [ "$rel_prof" != "$prof" ]; then
+            record_target "$rel_prof/user.js"
+            record_target "$rel_prof/chrome/userChrome.css"
+            record_target "$rel_prof/chrome/userContent.css"
+        fi
+    fi
+done < <(collect_ff_profiles)
+
 echo "[1/6] 已备份现有配置到: $BACKUP_DIR"
 
 # 2. 安装依赖包（严格二进制优先）
@@ -109,37 +234,63 @@ if ! $SKIP_PACKAGES; then
             AUR_PKGS=$(read_pkgs "$REPO_ROOT/packages/aur-bin.txt")
             echo "[2/6] 使用 $AUR_HELPER 安装 AUR 预编译二进制包..."
             # shellcheck disable=SC2086
-            $AUR_HELPER -S --needed --noconfirm $AUR_PKGS || true
-        else
-            echo "[WARN] 未检测到 yay 或 paru，请手动安装 packages/aur-bin.txt 中的预编译包。"
+            if ! $AUR_HELPER -S --needed --noconfirm $AUR_PKGS; then
+                echo "错误: AUR 软件包安装失败（packages/aur-bin.txt）。" >&2
+                exit 1
+            fi
+        elif [[ -n "${MISSING_AUR_PKGS:-}" ]]; then
+            echo "错误: 未检测到 yay 或 paru，无法安装 packages/aur-bin.txt 中的核心包:$MISSING_AUR_PKGS。请先安装 yay/paru 或使用 --skip-packages。" >&2
+            exit 1
         fi
 
-        # 自动匹配版本与架构下载 Mandara 3 大官方预编译伴生程序
+        # 自动匹配版本与架构下载 Mandara 3 大官方预编译伴生程序，并校验 SHA-256
         if command -v mandara >/dev/null 2>&1; then
             MVER=$(mandara --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
             ARCH=$(uname -m)
             if [ -n "$MVER" ] && [[ "$ARCH" == "x86_64" || "$ARCH" == "aarch64" ]]; then
                 TMPDIR=$(mktemp -d)
+                trap 'rm -rf "$TMPDIR"; cleanup_uncommitted_backup' EXIT
+                BASE_URL="https://github.com/theHamdiz/mandara/releases/download/v${MVER}"
+                CHECKSUMS_FILE="$TMPDIR/SHA256SUMS"
+                curl -fsSL "$BASE_URL/SHA256SUMS" -o "$CHECKSUMS_FILE" 2>/dev/null || true
+
                 for comp in mandara-wallgen mandara-agent mandara-boot-look; do
                     if ! command -v "$comp" >/dev/null 2>&1; then
-                        url="https://github.com/theHamdiz/mandara/releases/download/v${MVER}/${comp}-${MVER}-${ARCH}-linux-gnu.tar.gz"
+                        tarball="${comp}-${MVER}-${ARCH}-linux-gnu.tar.gz"
+                        url="${BASE_URL}/${tarball}"
                         echo "  -> 下载伴生程序 ${comp} v${MVER} (${ARCH})..."
-                        if curl -fsSL "$url" -o "$TMPDIR/${comp}.tar.gz"; then
-                            mkdir -p "$TMPDIR/$comp"
-                            tar -xzf "$TMPDIR/${comp}.tar.gz" -C "$TMPDIR/$comp"
-                            bin=$(find "$TMPDIR/$comp" -type f -name "$comp" | head -n 1 || true)
-                            if [ -n "$bin" ]; then
-                                sudo install -Dm755 "$bin" "/usr/local/bin/$comp"
-                                sudo ln -sf "/usr/local/bin/$comp" "/usr/bin/$comp"
-                            fi
+                        curl -fsSL "$url" -o "$TMPDIR/${tarball}"
+                        expected_hash=""
+                        if [ -s "$CHECKSUMS_FILE" ]; then
+                            expected_hash=$(awk -v f="$tarball" '$2 == f || $2 == "*"f {print $1; exit}' "$CHECKSUMS_FILE")
+                        fi
+                        if [ -z "$expected_hash" ] && curl -fsSL "${url}.sha256" -o "$TMPDIR/${tarball}.sha256" 2>/dev/null; then
+                            expected_hash=$(awk '{print $1; exit}' "$TMPDIR/${tarball}.sha256")
+                        fi
+                        if [ -z "$expected_hash" ]; then
+                            echo "错误: 无法获取 ${tarball} 的 SHA-256 校验值，已中止安装。" >&2
+                            exit 1
+                        fi
+                        actual_hash=$(sha256sum "$TMPDIR/${tarball}" | awk '{print $1}')
+                        if [ "$actual_hash" != "$expected_hash" ]; then
+                            echo "错误: ${tarball} SHA-256 校验失败（期望: $expected_hash，实际: $actual_hash）。" >&2
+                            exit 1
+                        fi
+                        mkdir -p "$TMPDIR/$comp"
+                        tar -xzf "$TMPDIR/${tarball}" -C "$TMPDIR/$comp"
+                        bin=$(find "$TMPDIR/$comp" -type f -name "$comp" | head -n 1 || true)
+                        if [ -n "$bin" ]; then
+                            sudo install -Dm755 "$bin" "/usr/local/bin/$comp"
+                            sudo ln -sf "/usr/local/bin/$comp" "/usr/bin/$comp"
                         fi
                     fi
                 done
                 rm -rf "$TMPDIR"
+                trap cleanup_uncommitted_backup EXIT
             fi
         fi
 
-        systemctl enable --now power-profiles-daemon.service 2>/dev/null || true
+        sudo systemctl enable --now power-profiles-daemon.service 2>/dev/null || true
     else
         echo "[WARN] 未检测到 pacman，跳过自动装包（可加 --skip-packages）。"
     fi
@@ -147,11 +298,22 @@ else
     echo "[2/6] 已跳过软件包安装。"
 fi
 
+require_python3
+
+# 包安装与 Python 检查全部通过后再提交备份指针
+BACKUP_COMMITTED=true
+echo "$BACKUP_DIR" > "$HOME/.last-aether-niri-backup"
+
 # 3. 可选停用冲突旧守护进程
 if $CLEAN_CONFLICTS; then
     echo "[3/6] 停用冲突旧服务..."
     for svc in dms.service dux.service dsearch.service quickshell.service mako.service dunst.service swaync.service wlsunset.service gammastep.service swww.service cliphist.service; do
-        systemctl --user disable --now "$svc" 2>/dev/null || true
+        if command -v systemctl >/dev/null 2>&1; then
+            if systemctl --user is-enabled "$svc" >/dev/null 2>&1 || systemctl --user is-active "$svc" >/dev/null 2>&1; then
+                echo "$svc" >> "$DISABLED_SERVICES"
+            fi
+            systemctl --user disable --now "$svc" 2>/dev/null || true
+        fi
     done
     for proc in dms dux-shell dsearch quickshell swayosd-server mako dunst swaync swww-daemon swaybg wlsunset gammastep cliphist waybar; do
         pkill -TERM -x "$proc" 2>/dev/null || true
@@ -164,7 +326,19 @@ fi
 echo "[4/6] 部署配置文件到 $HOME ..."
 mkdir -p "$HOME/.config" "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/Pictures/Wallpapers"
 
+# 保护用户已有最高优先级私有配置 custom__custom__.kdl
+SAVED_CUSTOM_KDL=""
+if [ -f "$HOME/.config/niri/cfg/custom__custom__.kdl" ]; then
+    SAVED_CUSTOM_KDL=$(mktemp)
+    cp -a "$HOME/.config/niri/cfg/custom__custom__.kdl" "$SAVED_CUSTOM_KDL"
+fi
+
 cp -rf "$DOTS/config/niri" "$HOME/.config/"
+if [ -n "$SAVED_CUSTOM_KDL" ]; then
+    cp -a "$SAVED_CUSTOM_KDL" "$HOME/.config/niri/cfg/custom__custom__.kdl"
+    rm -f "$SAVED_CUSTOM_KDL"
+fi
+
 cp -rf "$DOTS/config/mandara" "$HOME/.config/"
 cp -rf "$DOTS/config/kitty" "$HOME/.config/"
 cp -rf "$DOTS/config/fastfetch" "$HOME/.config/"
@@ -181,16 +355,48 @@ cp -f "$DOTS/config/fish/conf.d/mandara-niri.fish" "$HOME/.config/fish/conf.d/ma
 cp -f "$DOTS/config/starship.toml" "$HOME/.config/starship.toml"
 
 if $WITH_SKWIR_MIME && [ -f "$DOTS/config/mimeapps.list" ]; then
-    cp -f "$DOTS/config/mimeapps.list" "$HOME/.config/mimeapps.list"
+    python3 - "$DOTS/config/mimeapps.list" "$HOME/.config/mimeapps.list" <<'PYMIME'
+import configparser
+import sys
+from pathlib import Path
+
+src_path = Path(sys.argv[1])
+dst_path = Path(sys.argv[2])
+
+src = configparser.ConfigParser(interpolation=None)
+src.optionxform = str
+src.read(src_path, encoding="utf-8")
+
+dst = configparser.ConfigParser(interpolation=None)
+dst.optionxform = str
+if dst_path.is_file():
+    dst.read(dst_path, encoding="utf-8")
+
+if not dst.has_section("Default Applications"):
+    dst.add_section("Default Applications")
+
+if src.has_section("Default Applications"):
+    for key, val in src.items("Default Applications"):
+        dst.set("Default Applications", key, val)
+
+dst_path.parent.mkdir(parents=True, exist_ok=True)
+with dst_path.open("w", encoding="utf-8") as fh:
+    dst.write(fh, space_around_delimiters=False)
+PYMIME
 fi
 
 cp -f "$DOTS/local-bin/dark-fm" "$HOME/.local/bin/dark-fm"
 chmod +x "$HOME/.local/bin/dark-fm" "$HOME/.config/niri/scripts/"*
 
-# 渲染 __HOME__ 模板
+# 渲染 __HOME__ 模板（使用字面量替换，避免 sed 分隔符与 & / \ 转义问题）
 render_tmpl() {
     local src="$1" dst="$2"
-    sed "s|__HOME__|$HOME|g" "$src" > "$dst"
+    python3 - "$src" "$dst" "$HOME" <<'PYTMPL'
+import sys
+from pathlib import Path
+src, dst, home = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+dst.write_text(src.read_text(encoding="utf-8").replace("__HOME__", home), encoding="utf-8")
+PYTMPL
     rm -f "$src"
 }
 render_tmpl "$HOME/.config/niri/config.kdl.tmpl" "$HOME/.config/niri/config.kdl"
@@ -220,31 +426,46 @@ for item in Thunar nautilus dconf xfce4 glib-2.0 mimeapps.list user-dirs.dirs; d
 done
 [ -e "$HOME/.config/gtk-3.0/bookmarks" ] && ln -sfn "$HOME/.config/gtk-3.0/bookmarks" "$DARK_CFG/gtk-3.0/bookmarks"
 
+patch_desktop_exec() {
+    local src="$1" dst="$2" prefix="$3"
+    python3 - "$src" "$dst" "$prefix" <<'PYDESK'
+import sys
+from pathlib import Path
+src, dst, prefix = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+out_lines = []
+for line in src.read_text(encoding="utf-8").splitlines(keepends=True):
+    if line.startswith("Exec="):
+        out_lines.append("Exec=" + prefix + line[5:])
+    else:
+        out_lines.append(line)
+dst.write_text("".join(out_lines), encoding="utf-8")
+PYDESK
+}
+
+DARK_FM_PREFIX="$HOME/.local/bin/dark-fm "
+if [[ "$HOME" == *" "* ]]; then
+    DARK_FM_PREFIX="\"$HOME/.local/bin/dark-fm\" "
+fi
 for dname in thunar.desktop org.gnome.Nautilus.desktop; do
     if [ -f "/usr/share/applications/$dname" ]; then
-        sed -E "s|^Exec=|Exec=$HOME/.local/bin/dark-fm |" "/usr/share/applications/$dname" > "$HOME/.local/share/applications/$dname"
+        patch_desktop_exec "/usr/share/applications/$dname" "$HOME/.local/share/applications/$dname" "$DARK_FM_PREFIX"
     fi
 done
 if [ -f "/usr/share/applications/firefox.desktop" ]; then
-    sed -E 's|^Exec=|Exec=env GTK_THEME=adw-gtk3-dark |' "/usr/share/applications/firefox.desktop" > "$HOME/.local/share/applications/firefox.desktop"
+    patch_desktop_exec "/usr/share/applications/firefox.desktop" "$HOME/.local/share/applications/firefox.desktop" "env GTK_THEME=adw-gtk3-dark "
 fi
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
 # Firefox 深色极简主页注入（自动适配 ~/.config/mozilla 与 ~/.mozilla）
-for ff_root in "$HOME/.config/mozilla/firefox" "$HOME/.mozilla/firefox"; do
-    if [ -f "$ff_root/profiles.ini" ]; then
-        while IFS= read -r rel; do
-            prof="$ff_root/$rel"
-            if [ -d "$prof" ]; then
-                mkdir -p "$prof/chrome"
-                cp -f "$DOTS/firefox/user.js" "$prof/user.js"
-                cp -f "$DOTS/firefox/chrome/userChrome.css" "$prof/chrome/userChrome.css"
-                cp -f "$DOTS/firefox/chrome/userContent.css" "$prof/chrome/userContent.css"
-                echo "  -> 已配置 Firefox 深色极简: $prof"
-            fi
-        done < <(awk -F= '/^Path=/{print $2}' "$ff_root/profiles.ini")
+while IFS= read -r prof; do
+    if [ -d "$prof" ]; then
+        mkdir -p "$prof/chrome"
+        cp -f "$DOTS/firefox/user.js" "$prof/user.js"
+        cp -f "$DOTS/firefox/chrome/userChrome.css" "$prof/chrome/userChrome.css"
+        cp -f "$DOTS/firefox/chrome/userContent.css" "$prof/chrome/userContent.css"
+        echo "  -> 已配置 Firefox 深色极简: $prof"
     fi
-done
+done < <(collect_ff_profiles)
 
 # 5. 运行多电脑 & 多分辨率自适应引擎
 echo "[5/6] 执行硬件与分辨率自适应配置..."
@@ -256,7 +477,7 @@ python3 "$REPO_ROOT/scripts/detect-and-adapt.py" \
 
 # 6. 动态配色重载与配置校验
 echo "[6/6] 生成深色动态终端配色并校验 Niri 配置..."
-"$HOME/.config/niri/scripts/mandara-theme-reload" || true
+"$HOME/.config/niri/scripts/mandara-theme-reload" --sync || true
 if command -v niri >/dev/null 2>&1; then
     niri validate -c "$HOME/.config/niri/config.kdl"
 fi

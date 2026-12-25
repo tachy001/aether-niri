@@ -27,11 +27,13 @@ include "cfg/display.kdl"
 include "cfg/layout.kdl"
 include "cfg/animation.kdl"
 include "cfg/rules.kdl"
-include "cfg/keybinds.kdl"
 include "cfg/blur.kdl"
 
 // ── Mandara 自动生成的非破坏性 drop-in（绝对路径！） ──
 include optional=true "__HOME__/.config/mandara/generated/niri.kdl"
+
+// ── 用户快捷键（位于 Mandara generated 之后，避免被 Mandara 默认键位覆盖） ──
+include "cfg/keybinds.kdl"
 
 // ── 用户私有最高优先级覆盖 ──
 include optional=true "cfg/custom__custom__.kdl"

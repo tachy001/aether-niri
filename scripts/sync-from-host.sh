@@ -30,12 +30,31 @@ mkdir -p \
     "$ASSETS/wallpapers" \
     "$ASSETS/screenshots"
 
+safe_sed() {
+    local dst="$1"
+    local src="${@: -1}"
+    local sed_args=("${@:2:$#-2}")
+    if [ ! -f "$src" ]; then
+        echo "[WARN] 跳过不存在的源文件: $src" >&2
+        return 0
+    fi
+    local tmp
+    tmp=$(mktemp)
+    if sed "${sed_args[@]}" "$src" > "$tmp"; then
+        mv -f "$tmp" "$dst"
+    else
+        rm -f "$tmp"
+        echo "错误: 处理 $src 失败，已保留原目标文件 $dst。" >&2
+        return 1
+    fi
+}
+
 # 1. Niri config.kdl.tmpl & cfg/*.kdl
-sed "s|$HOST_HOME|__HOME__|g" "$HOST_HOME/.config/niri/config.kdl" > "$DOTS/config/niri/config.kdl.tmpl"
+safe_sed "$DOTS/config/niri/config.kdl.tmpl" "s|$HOST_HOME|__HOME__|g" "$HOST_HOME/.config/niri/config.kdl"
 
 for kdl in animation autostart blur custom__custom__ env input layout rules; do
     if [ -f "$HOST_HOME/.config/niri/cfg/${kdl}.kdl" ]; then
-        sed "s|$HOST_HOME|__HOME__|g" "$HOST_HOME/.config/niri/cfg/${kdl}.kdl" > "$DOTS/config/niri/cfg/${kdl}.kdl"
+        safe_sed "$DOTS/config/niri/cfg/${kdl}.kdl" "s|$HOST_HOME|__HOME__|g" "$HOST_HOME/.config/niri/cfg/${kdl}.kdl"
     fi
 done
 
@@ -46,8 +65,8 @@ cat > "$DOTS/config/niri/cfg/display.kdl" <<'KDL'
 KDL
 
 # keybinds.kdl.tmpl（将绝对路径与 ~/ 统一转为 __HOME__/）
-sed -e "s|$HOST_HOME|__HOME__|g" -e 's|"~/|"__HOME__/|g' \
-    "$HOST_HOME/.config/niri/cfg/keybinds.kdl" > "$DOTS/config/niri/cfg/keybinds.kdl.tmpl"
+safe_sed "$DOTS/config/niri/cfg/keybinds.kdl.tmpl" -e "s|$HOST_HOME|__HOME__|g" -e 's|"~/|"__HOME__/|g' \
+    "$HOST_HOME/.config/niri/cfg/keybinds.kdl"
 
 # 2. Niri scripts
 for s in mandara-theme-reload niri-binds niri-corner-minimize niri-force-kill-window niri-pick; do
@@ -59,11 +78,12 @@ done
 
 # 3. Mandara config.toml.tmpl（脱敏路径、壁纸、地理位置与本机显示器列表）
 ACTIVE_WP=""
-if command -v mandara >/dev/null 2>&1; then
-    ACTIVE_WP=$(mandara msg --json wallpaper current 2>/dev/null | jq -r '.data.path // .data.global // .global // empty' || true)
-fi
-if [ -z "$ACTIVE_WP" ] || [ ! -f "$ACTIVE_WP" ]; then
-    ACTIVE_WP=$(python3 - "$HOST_HOME/.config/mandara/config.toml" <<'PYWP'
+if [ -f "$HOST_HOME/.config/mandara/config.toml" ]; then
+    if command -v mandara >/dev/null 2>&1; then
+        ACTIVE_WP=$(mandara msg --json wallpaper current 2>/dev/null | jq -r '.data.path // .data.global // .global // empty' || true)
+    fi
+    if [ -z "$ACTIVE_WP" ] || [ ! -f "$ACTIVE_WP" ]; then
+        ACTIVE_WP=$(python3 - "$HOST_HOME/.config/mandara/config.toml" <<'PYWP'
 import re, sys
 from pathlib import Path
 text = Path(sys.argv[1]).read_text(encoding="utf-8")
@@ -71,6 +91,7 @@ m = re.search(r'^path\s*=\s*"([^"]+)"$', text, flags=re.MULTILINE)
 print(m.group(1) if m else "")
 PYWP
 )
+    fi
 fi
 DEFAULT_WP_NAME="default-wallpaper.png"
 if [ -n "$ACTIVE_WP" ] && [ -f "$ACTIVE_WP" ]; then
@@ -79,8 +100,9 @@ if [ -n "$ACTIVE_WP" ] && [ -f "$ACTIVE_WP" ]; then
     DEFAULT_WP_NAME="default-wallpaper.${WP_EXT}"
 fi
 
+if [ -f "$HOST_HOME/.config/mandara/config.toml" ]; then
 python3 - "$HOST_HOME/.config/mandara/config.toml" "$DOTS/config/mandara/config.toml.tmpl" "$HOST_HOME" "$DEFAULT_WP_NAME" <<'PY'
-import re, sys
+import re, sys, tomllib
 from pathlib import Path
 
 src = Path(sys.argv[1]).read_text(encoding="utf-8")
@@ -99,46 +121,100 @@ text = re.sub(
     flags=re.MULTILINE,
 )
 
-# Sanitize [location] block so no personal coordinates/city are committed
-def sanitize_location(m):
-    return (
-        "[location]\n"
-        'shared = false\n'
-        'mode = "auto"\n'
-        "latitude = 0.0\n"
-        "longitude = 0.0\n"
-        'name = ""\n'
-        'timezone = ""\n'
-    )
-
-text = re.sub(r"\[location\]\n(?:[^\[]*\n?)*", sanitize_location, text, count=1)
+# Sanitize [location] block line-by-line so no personal coordinates/city are committed
+loc_lines = [
+    "[location]\n",
+    "shared = false\n",
+    'mode = "auto"\n',
+    "latitude = 0.0\n",
+    "longitude = 0.0\n",
+    'name = ""\n',
+    'timezone = ""\n',
+    "\n",
+]
+lines = text.splitlines(keepends=True)
+start_idx = next((i for i, ln in enumerate(lines) if re.match(r"^\s*\[location\]\s*(?:#.*)?$", ln)), None)
+if start_idx is not None:
+    end_idx = len(lines)
+    for j in range(start_idx + 1, len(lines)):
+        if re.match(r"^\s*\[", lines[j]):
+            end_idx = j
+            break
+    lines = lines[:start_idx] + loc_lines + lines[end_idx:]
+    text = "".join(lines)
 
 # Clear monitor-specific outputs arrays if any
 text = re.sub(r"^outputs\s*=\s*\[[^\]]*\]$", "outputs = []", text, flags=re.MULTILINE)
 text = re.sub(r"^monitors\s*=\s*\[[^\]]*\]$", "monitors = []", text, flags=re.MULTILINE)
 
-dst.write_text(text, encoding="utf-8")
+# Validate TOML before atomic replace
+tomllib.loads(text.replace("__HOME__", "/home/test"))
+
+dst.parent.mkdir(parents=True, exist_ok=True)
+tmp_dst = dst.with_suffix(dst.suffix + ".tmp")
+tmp_dst.write_text(text, encoding="utf-8")
+tmp_dst.replace(dst)
 PY
+else
+    echo "[WARN] 跳过不存在的源文件: $HOST_HOME/.config/mandara/config.toml" >&2
+fi
 
 # 4. Terminal & companion app configs
-cp -f "$HOST_HOME/.config/kitty/kitty.conf" "$DOTS/config/kitty/kitty.conf"
-cp -f "$HOST_HOME/.config/kitty/themes/mandara-dark.conf" "$DOTS/config/kitty/themes/mandara-dark.conf"
-cp -f "$HOST_HOME/.config/starship.toml" "$DOTS/config/starship.toml"
-cp -f "$HOST_HOME/.config/fastfetch/config.jsonc" "$DOTS/config/fastfetch/config.jsonc"
-cp -f "$HOST_HOME/.config/yazi/theme.toml" "$DOTS/config/yazi/theme.toml"
-cp -f "$HOST_HOME/.config/btop/btop.conf" "$DOTS/config/btop/btop.conf"
-cp -f "$HOST_HOME/.config/btop/themes/mandara-dark.theme" "$DOTS/config/btop/themes/mandara-dark.theme"
-cp -f "$HOST_HOME/.config/cava/config" "$DOTS/config/cava/config"
-cp -f "$HOST_HOME/.config/cava/themes/mandara-dark" "$DOTS/config/cava/themes/mandara-dark"
-cp -f "$HOST_HOME/.config/fontconfig/fonts.conf" "$DOTS/config/fontconfig/fonts.conf"
-cp -f "$HOST_HOME/.config/gtk-3.0/settings.ini" "$DOTS/config/gtk-3.0/settings.ini"
-cp -f "$HOST_HOME/.config/gtk-4.0/settings.ini" "$DOTS/config/gtk-4.0/settings.ini"
-cp -f "$HOST_HOME/.config/skwir/settings.toml" "$DOTS/config/skwir/settings.toml"
-cp -f "$HOST_HOME/.config/xdg-desktop-portal/niri-portals.conf" "$DOTS/config/xdg-desktop-portal/niri-portals.conf"
-cp -f "$HOST_HOME/.config/mimeapps.list" "$DOTS/config/mimeapps.list"
+sync_optional_file() {
+    local src="$1" dst="$2"
+    if [ -f "$src" ]; then
+        cp -f "$src" "$dst"
+    else
+        echo "[WARN] 跳过不存在的源文件: $src" >&2
+    fi
+}
 
-cp -f "$HOST_HOME/.local/bin/dark-fm" "$DOTS/local-bin/dark-fm"
-chmod +x "$DOTS/local-bin/dark-fm"
+sync_optional_file "$HOST_HOME/.config/kitty/kitty.conf" "$DOTS/config/kitty/kitty.conf"
+sync_optional_file "$HOST_HOME/.config/kitty/themes/mandara-dark.conf" "$DOTS/config/kitty/themes/mandara-dark.conf"
+sync_optional_file "$HOST_HOME/.config/starship.toml" "$DOTS/config/starship.toml"
+sync_optional_file "$HOST_HOME/.config/fastfetch/config.jsonc" "$DOTS/config/fastfetch/config.jsonc"
+sync_optional_file "$HOST_HOME/.config/yazi/theme.toml" "$DOTS/config/yazi/theme.toml"
+sync_optional_file "$HOST_HOME/.config/btop/btop.conf" "$DOTS/config/btop/btop.conf"
+sync_optional_file "$HOST_HOME/.config/btop/themes/mandara-dark.theme" "$DOTS/config/btop/themes/mandara-dark.theme"
+sync_optional_file "$HOST_HOME/.config/cava/config" "$DOTS/config/cava/config"
+sync_optional_file "$HOST_HOME/.config/cava/themes/mandara-dark" "$DOTS/config/cava/themes/mandara-dark"
+sync_optional_file "$HOST_HOME/.config/fontconfig/fonts.conf" "$DOTS/config/fontconfig/fonts.conf"
+sync_optional_file "$HOST_HOME/.config/gtk-3.0/settings.ini" "$DOTS/config/gtk-3.0/settings.ini"
+sync_optional_file "$HOST_HOME/.config/gtk-4.0/settings.ini" "$DOTS/config/gtk-4.0/settings.ini"
+sync_optional_file "$HOST_HOME/.config/skwir/settings.toml" "$DOTS/config/skwir/settings.toml"
+sync_optional_file "$HOST_HOME/.config/xdg-desktop-portal/niri-portals.conf" "$DOTS/config/xdg-desktop-portal/niri-portals.conf"
+
+# 仅同步 Skwir 相关 [Default Applications]，避免把个人浏览器/宿主专用 handler 带入仓库
+if [ -f "$HOST_HOME/.config/mimeapps.list" ]; then
+    python3 - "$HOST_HOME/.config/mimeapps.list" "$DOTS/config/mimeapps.list" <<'PYMIME'
+import configparser, sys
+from pathlib import Path
+
+src_path, dst_path = Path(sys.argv[1]), Path(sys.argv[2])
+src = configparser.ConfigParser(interpolation=None)
+src.optionxform = str
+src.read(src_path, encoding="utf-8")
+
+out = configparser.ConfigParser(interpolation=None)
+out.optionxform = str
+out.add_section("Default Applications")
+if src.has_section("Default Applications"):
+    for key, val in src.items("Default Applications"):
+        if "skwir" in val.lower():
+            out.set("Default Applications", key, val)
+
+if out.options("Default Applications"):
+    tmp = dst_path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        out.write(fh, space_around_delimiters=False)
+    tmp.replace(dst_path)
+PYMIME
+fi
+
+if [ -f "$HOST_HOME/.local/bin/dark-fm" ]; then
+    cp -f "$HOST_HOME/.local/bin/dark-fm" "$DOTS/local-bin/dark-fm"
+    chmod +x "$DOTS/local-bin/dark-fm"
+fi
 
 # 5. Clean modular Fish snippet (no personal aliases or host-specific commands)
 cat > "$DOTS/config/fish/conf.d/mandara-niri.fish" <<'FISH'
@@ -191,17 +267,27 @@ if status is-interactive
 end
 FISH
 
-# 6. Firefox dark minimalist files (from active profile in profiles.ini)
-FF_INI="$HOST_HOME/.config/mozilla/firefox/profiles.ini"
-if [ -f "$FF_INI" ]; then
-    ACTIVE_REL=$(awk -F= '/^Path=/{print $2; exit}' "$FF_INI")
-    ACTIVE_PROF="$HOST_HOME/.config/mozilla/firefox/$ACTIVE_REL"
-    for f in user.js chrome/userChrome.css chrome/userContent.css; do
-        if [ -f "$ACTIVE_PROF/$f" ]; then
-            cp -f "$ACTIVE_PROF/$f" "$DOTS/firefox/$f"
+# 6. Firefox dark minimalist files (from active profile in ~/.config/mozilla/firefox or ~/.mozilla/firefox)
+for FF_ROOT in "$HOST_HOME/.config/mozilla/firefox" "$HOST_HOME/.mozilla/firefox"; do
+    FF_INI="$FF_ROOT/profiles.ini"
+    if [ -f "$FF_INI" ]; then
+        ACTIVE_PROF=$(awk -F= '
+            { sub(/\r$/, "") }
+            /^\[Profile/ { if (path != "") { print (is_rel == "0" ? path : root "/" path); exit } path=""; is_rel="1" }
+            /^Path=/ { path=$2 }
+            /^IsRelative=/ { is_rel=$2 }
+            END { if (path != "") print (is_rel == "0" ? path : root "/" path) }
+        ' root="$FF_ROOT" "$FF_INI")
+        if [ -n "$ACTIVE_PROF" ] && [ -d "$ACTIVE_PROF" ]; then
+            for f in user.js chrome/userChrome.css chrome/userContent.css; do
+                if [ -f "$ACTIVE_PROF/$f" ]; then
+                    cp -f "$ACTIVE_PROF/$f" "$DOTS/firefox/$f"
+                fi
+            done
+            break
         fi
-    done
-fi
+    fi
+done
 
 # 7. Default wallpaper (动态同步当前正在使用的壁纸；preview screenshots 独立维护，不覆盖为旧图)
 if [ -n "$ACTIVE_WP" ] && [ -f "$ACTIVE_WP" ]; then

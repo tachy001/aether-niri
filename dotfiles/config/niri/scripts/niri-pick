@@ -13,6 +13,10 @@ notify_err() {
     echo "Error: $1" >&2
 }
 
+if ! command -v niri >/dev/null 2>&1; then
+    notify_err "缺少依赖: niri"
+    exit 1
+fi
 if ! command -v wl-copy >/dev/null 2>&1; then
     notify_err "缺少依赖: wl-clipboard"
     exit 1
@@ -56,6 +60,12 @@ case "$ACTION" in
         extract_and_copy "pick-window" "$ACTION"
         exit 0 ;;
     focus|menu)
+        for cmd in kitty fzf; do
+            if ! command -v "$cmd" >/dev/null 2>&1; then
+                notify_err "缺少依赖: $cmd"
+                exit 1
+            fi
+        done
         if [[ "$ACTION" == "focus" ]]; then
             RAW_INFO=$(niri msg focused-window 2>/dev/null || true)
             if [[ -z "$RAW_INFO" ]] || printf '%s' "$RAW_INFO" | grep -iq "no window is focused"; then
@@ -72,13 +82,13 @@ case "$ACTION" in
         WIN_PID=$(printf '%s\n' "$RAW_INFO" | grep -Po 'PID: \K\d+' || true)
 
         TMP_DATA=$(mktemp /tmp/niri-pick.XXXXXX)
+        trap 'rm -f "$TMP_DATA"' EXIT
         printf '%s\n' "$RAW_INFO" > "$TMP_DATA"
 
         kitty --class "niri-pick-menu" --title "提取窗口信息 (niri-pick)" \
               -o remember_window_size=no -o initial_window_width=76c -o initial_window_height=10c \
               bash -c '
                 TMP_DATA="$1"; APPID="$2"; TITLE="$3"; PID="$4"
-                trap "rm -f \"$TMP_DATA\"" EXIT
                 choice=$(printf "appid\tApp ID : %s\ntitle\t标题   : %s\npid\tPID    : %s\nall\t完整信息 (原始输出)\n" \
                     "$APPID" "$TITLE" "$PID" \
                     | fzf --reverse --with-nth=2.. --delimiter="\t" --prompt="󰆏 复制窗口属性: " --info=hidden --border=none)
