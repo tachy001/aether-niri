@@ -2,3 +2,4 @@
 mandara-bin
 skwir-full-bin
 ttf-jetbrains-maple-mono-nf-xx-xx
+python-pywalfox

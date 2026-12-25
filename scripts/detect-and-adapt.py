@@ -100,7 +100,7 @@ PROFILES = {
         "notif_scale": 1.14,
         "osd_scale": 1.14,
         "panel_scale": 1.12,
-        "kitty_font": 10.25,
+        "kitty_font": 10.0,
         "gtk_font_pt": 12,
         "sidebar_w_px": 420,
         "sidebar_h_px": 276,
@@ -348,8 +348,37 @@ def detect_gpu_tier() -> str:
     return "high"
 
 
+DOCK_EXCLUSIVE_GROUPS = (
+    frozenset({"org.skwir.skwir", "org.gnome.Nautilus", "thunar"}),
+    frozenset({"linuxqq-wayland-fix", "qq"}),
+)
+
+
+def _is_desktop_hidden(desktop_path: Path) -> bool:
+    """Return True if NoDisplay=true or Hidden=true inside [Desktop Entry] only."""
+    in_entry = False
+    try:
+        lines = desktop_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return False
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            if in_entry:
+                break
+            in_entry = line == "[Desktop Entry]"
+            continue
+        if in_entry and "=" in line:
+            key, val = line.split("=", 1)
+            if key.strip() in ("NoDisplay", "Hidden") and val.strip().lower() == "true":
+                return True
+    return False
+
+
 def detect_dock_apps(target_home: Path):
-    installed = set()
+    visible: dict[str, bool] = {}
     search_dirs = [
         Path("/usr/share/applications"),
         Path("/usr/local/share/applications"),
@@ -359,11 +388,18 @@ def detect_dock_apps(target_home: Path):
         if not d.is_dir():
             continue
         for f in d.glob("*.desktop"):
-            installed.add(f.stem)
+            visible[f.stem] = not _is_desktop_hidden(f)
     pins = ["@launcher"]
+    used_groups: set[int] = set()
     for app_id in DOCK_CANDIDATES:
-        if app_id in installed and app_id not in pins:
-            pins.append(app_id)
+        if not visible.get(app_id, False) or app_id in pins:
+            continue
+        group_idx = next((i for i, grp in enumerate(DOCK_EXCLUSIVE_GROUPS) if app_id in grp), None)
+        if group_idx is not None:
+            if group_idx in used_groups:
+                continue
+            used_groups.add(group_idx)
+        pins.append(app_id)
         if len(pins) >= 15:
             break
     return pins

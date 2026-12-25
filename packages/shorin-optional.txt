@@ -1,4 +1,7 @@
 # 可选增强包（来自 [shorin-arch] / [archlinuxcn] / AUR，通过 ./install.sh --with-shorin-extras 安装）
+# 若未启用第三方二进制源，可参考添加：
+#   [shorin-arch]  Server = https://repo.shorin.xyz/archlinux/$arch
+#   [archlinuxcn]  Server = https://mirrors.tuna.tsinghua.edu.cn/archlinuxcn/$arch
 niri-sidebar-git
 nirius
 niri-display-settings-git
@@ -11,7 +14,8 @@ rime-llm-translator-git
 litemiyu-bin
 timg
 downgrade
-fcitx5-shorin-patched-git
+# fcitx5-shorin-patched-git  # 可选：仅 [shorin-arch] 提供，会替换原版 fcitx5（--noconfirm 下易冲突）
+# chwd-arch-git              # 可选：硬件驱动自动检测（安装后手动执行 sudo chwd -a）
 rime-ice-git
 rime-wubi
 linuxqq-wayland-fix-git

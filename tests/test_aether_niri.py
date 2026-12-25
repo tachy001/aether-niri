@@ -234,6 +234,59 @@ class TestDetectAndAdapt(unittest.TestCase):
             self.assertIn("position x=1440 y=0", kdl)
             self.assertIn("position x=2520 y=0", kdl)
 
+    def test_detect_dock_apps_respects_nodisplay_and_exclusive_groups(self):
+        with tempfile.TemporaryDirectory() as td:
+            sys_apps = Path(td) / "sys_apps"
+            local_apps = Path(td) / "home/.local/share/applications"
+            sys_apps.mkdir(parents=True)
+            local_apps.mkdir(parents=True)
+
+            # Desktop Action with NoDisplay=true must NOT hide the app
+            (sys_apps / "org.skwir.skwir.desktop").write_text(
+                "[Desktop Entry]\nName=Skwir\n\n[Desktop Action extra]\nNoDisplay=true\n",
+                encoding="utf-8",
+            )
+            (sys_apps / "org.gnome.Nautilus.desktop").write_text(
+                "[Desktop Entry]\nName=Nautilus\n", encoding="utf-8"
+            )
+            (sys_apps / "thunar.desktop").write_text(
+                "[Desktop Entry]\nName=Thunar\n", encoding="utf-8"
+            )
+            (sys_apps / "linuxqq-wayland-fix.desktop").write_text(
+                "[Desktop Entry]\nName=QQ\n", encoding="utf-8"
+            )
+            (sys_apps / "qq.desktop").write_text(
+                "[Desktop Entry]\nName=QQ\n", encoding="utf-8"
+            )
+            (sys_apps / "kitty.desktop").write_text(
+                "[Desktop Entry]\nName=Kitty\n", encoding="utf-8"
+            )
+            # User override hides kitty
+            (local_apps / "kitty.desktop").write_text(
+                "[Desktop Entry]\nName=Kitty\nNoDisplay=true\n", encoding="utf-8"
+            )
+
+            self.assertFalse(self.mod._is_desktop_hidden(sys_apps / "org.skwir.skwir.desktop"))
+            self.assertTrue(self.mod._is_desktop_hidden(local_apps / "kitty.desktop"))
+
+            orig_path = Path
+            def patched_path(arg):
+                if arg == "/usr/share/applications":
+                    return sys_apps
+                if arg == "/usr/local/share/applications":
+                    return Path(td) / "missing_local_usr"
+                return orig_path(arg)
+
+            with mock.patch.object(self.mod, "Path", side_effect=patched_path):
+                pins = self.mod.detect_dock_apps(Path(td) / "home")
+
+            self.assertIn("org.skwir.skwir", pins)
+            self.assertNotIn("org.gnome.Nautilus", pins)
+            self.assertNotIn("thunar", pins)
+            self.assertIn("linuxqq-wayland-fix", pins)
+            self.assertNotIn("qq", pins)
+            self.assertNotIn("kitty", pins)
+
 
 class TestBashScripts(unittest.TestCase):
     @unittest.skipUnless(BASH_BIN, "bash not available")
@@ -468,6 +521,7 @@ esac
             self.assertTrue((home / ".config/fcitx5/profile").is_file())
             self.assertTrue((home / ".local/share/applications/wl-longshot.desktop").is_file())
             self.assertTrue((home / ".local/bin/batch-download-wallpapers").is_file())
+            self.assertTrue((home / ".local/bin/organize-wallpapers").is_file())
             self.assertTrue((home / ".local/bin/random-anime-wallpaper-mandara").is_file())
 
             # Rollback to first backup
@@ -485,6 +539,7 @@ esac
             self.assertFalse((home / ".config/mandara").exists())
             self.assertFalse((home / ".local/bin/dark-fm").exists())
             self.assertFalse((home / ".local/bin/batch-download-wallpapers").exists())
+            self.assertFalse((home / ".local/bin/organize-wallpapers").exists())
             self.assertFalse((home / ".local/bin/random-anime-wallpaper-mandara").exists())
             self.assertFalse((home / ".local/share/applications/wl-longshot.desktop").exists())
             self.assertFalse((ff1 / "user.js").exists())
@@ -731,6 +786,80 @@ class TestStaticAndConfigFixes(unittest.TestCase):
         self.assertIn("xorg-xhost", pkgs)
         self.assertIn("xorg-xprop", pkgs)
         self.assertIn("pciutils", pkgs)
+
+    def test_pacman_lists_only_official_packages(self):
+        rec = [
+            ln.strip()
+            for ln in (REPO_ROOT / "packages/pacman-recommended.txt").read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        aur = [
+            ln.strip()
+            for ln in (REPO_ROOT / "packages/aur-bin.txt").read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        self.assertNotIn("python-pywalfox", rec)
+        self.assertIn("python-pywalfox", aur)
+
+    def test_organize_wallpapers_dedup_convert_and_rename(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow not installed")
+        script = REPO_ROOT / "dotfiles/local-bin/organize-wallpapers"
+        with tempfile.TemporaryDirectory() as td:
+            wp_dir = Path(td)
+            sub = wp_dir / "nested"
+            sub.mkdir()
+            img_a = Image.new("RGB", (32, 32), (10, 20, 30))
+            img_b = Image.new("RGB", (32, 32), (200, 100, 50))
+            img_a.save(wp_dir / "first.png", format="PNG")
+            img_a.save(sub / "dup_of_first.png", format="PNG")
+            img_b.save(sub / "second.jpg", format="JPEG")
+
+            res_dry = subprocess.run(
+                ["python3", str(script), "-d", str(wp_dir), "--dry-run"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res_dry.returncode, 0, res_dry.stderr)
+            self.assertTrue((sub / "dup_of_first.png").exists())
+
+            res = subprocess.run(
+                ["python3", str(script), "-d", str(wp_dir)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            files = sorted(p.name for p in wp_dir.iterdir())
+            self.assertEqual(files, ["wallpaper_001.png", "wallpaper_002.png"])
+            for name in files:
+                self.assertTrue((wp_dir / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_rendered_niri_config_validates(self):
+        niri_bin = shutil.which("niri")
+        if not niri_bin:
+            self.skipTest("niri not installed")
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            niri_dir = home / ".config/niri"
+            shutil.copytree(REPO_ROOT / "dotfiles/config/niri", niri_dir)
+            for tmpl_name, out_name in (
+                ("config.kdl.tmpl", "config.kdl"),
+                ("cfg/keybinds.kdl.tmpl", "cfg/keybinds.kdl"),
+            ):
+                src = niri_dir / tmpl_name
+                (niri_dir / out_name).write_text(
+                    src.read_text(encoding="utf-8").replace("__HOME__", str(home)),
+                    encoding="utf-8",
+                )
+                src.unlink()
+            gen = home / ".config/mandara/generated"
+            gen.mkdir(parents=True)
+            (gen / "niri.kdl").write_text("// stub\n", encoding="utf-8")
+            res = subprocess.run(
+                [niri_bin, "validate", "-c", str(niri_dir / "config.kdl")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, f"niri validate failed:\n{res.stdout}\n{res.stderr}")
 
     def test_mimeapps_scoped_to_skwir_only(self):
         mime = (REPO_ROOT / "dotfiles/config/mimeapps.list").read_text(encoding="utf-8")

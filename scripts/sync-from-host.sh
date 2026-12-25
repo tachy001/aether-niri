@@ -13,18 +13,26 @@ echo ">>> 目标仓库: $REPO_ROOT"
 mkdir -p \
     "$DOTS/config/niri/cfg" \
     "$DOTS/config/niri/scripts" \
+    "$DOTS/config/niri-sidebar" \
     "$DOTS/config/mandara" \
     "$DOTS/config/kitty/themes" \
     "$DOTS/config/fastfetch" \
+    "$DOTS/config/fuzzel" \
     "$DOTS/config/yazi" \
     "$DOTS/config/btop/themes" \
     "$DOTS/config/cava/themes" \
     "$DOTS/config/fontconfig" \
     "$DOTS/config/gtk-3.0" \
     "$DOTS/config/gtk-4.0" \
+    "$DOTS/config/mpv" \
     "$DOTS/config/skwir" \
     "$DOTS/config/xdg-desktop-portal" \
+    "$DOTS/config/fcitx5/conf" \
     "$DOTS/config/fish/conf.d" \
+    "$DOTS/config/fish/functions" \
+    "$DOTS/local-share/fcitx5/rime" \
+    "$DOTS/local-share/applications" \
+    "$DOTS/home" \
     "$DOTS/local-bin" \
     "$DOTS/firefox/chrome" \
     "$ASSETS/wallpapers" \
@@ -234,7 +242,7 @@ if out.options("Default Applications"):
 PYMIME
 fi
 
-for lb in dark-fm random-anime-wallpaper-mandara batch-download-wallpapers wl-longshot-accent; do
+for lb in dark-fm random-anime-wallpaper-mandara batch-download-wallpapers organize-wallpapers wl-longshot-accent; do
     if [ -f "$HOST_HOME/.local/bin/$lb" ]; then
         cp -f "$HOST_HOME/.local/bin/$lb" "$DOTS/local-bin/$lb"
         chmod +x "$DOTS/local-bin/$lb"

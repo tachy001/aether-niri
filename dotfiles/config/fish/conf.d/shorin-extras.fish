@@ -4,6 +4,7 @@ if status is-interactive
     abbr -a fa fastfetch
     abbr -a reboot 'systemctl reboot'
     abbr -a bwall batch-download-wallpapers
+    abbr -a owall organize-wallpapers
     function 滚
         sysup $argv
     end

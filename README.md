@@ -26,9 +26,11 @@
   - 默认开启 Mandara **10 分钟随机轮播**（含子目录）
   - `Mod+Shift+F10` / `raw`：在线随机下载动漫壁纸并应用
   - `bwall`（`batch-download-wallpapers`）：多线程并发批量下载随机壁纸（SHA-256 自动去重、可选 `--png`）
+  - `owall`（`organize-wallpapers`）：合并壁纸子目录、像素级 SHA-256 去重、统一转 PNG 并顺序重命名为 `wallpaper_NNN.png`（支持 `--dry-run`）
 - **文件管理器与系统维护**：
-  - **Skwir** 作为默认文件管理器与压缩包打开工具（含 12 种压缩格式 MIME 映射）
+  - **Skwir** 作为默认文件管理器与压缩包打开工具（含 12 种压缩格式 MIME 映射；自动隐藏重复的 `Nautilus`、`qq` 及杂项 `.desktop` 入口，保留 `mpv`/`nano` 不动）
   - 配备 `shorin-contrib`（`quicksave`/`quickload`/`sysup`/`clean`/`pac`/`pacr`）、`qt5-wayland`/`qt6-wayland`、Flatpak 主题字体穿透、`i2c-dev` 外接屏亮度支持、`mpv` 硬件解码与 `qq-flags.conf` Wayland 配置
+  - 网络后端默认配合 `wpa_supplicant`；若宿主仍在使用 `iwd`，安装器会给出安全切换提示（不强行断开当前 Wi-Fi）
   - **自动备份与一键回滚**（[`uninstall-rollback.sh`](uninstall-rollback.sh)）
 
 ## 多分辨率原生像素档位（全部强制 `scale 1.0`）
@@ -37,7 +39,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `compact-768p` | `<= 820` | `30px` | `34px` | `0.92` | `8px` | `9.25` | `300×200` | `10pt` |
 | `fhd-1080p` | `821–1150` | `34px` | `44px` | `1.00` | `12px` | `11.0` | `360×250` | `10pt` |
-| `qhd-1440p` | `1151–1650` | `40px` | `52px` | `1.18` | `14px` | `10.25` | `420×276` | `12pt` |
+| `qhd-1440p` | `1151–1650` | `40px` | `52px` | `1.18` | `14px` | `10.0` | `420×276` | `12pt` |
 | `uhd-4k` | `> 1650` | `52px` | `68px` | `1.45` | `20px` | `15.0` | `540×380` | `14pt` |
 
 ## 一键安装
@@ -65,7 +67,7 @@ cd aether-niri
 | `--skip-packages` | 跳过装包，仅部署配置与自适应调整 |
 | `--skip-recommended` | 仅装核心依赖与 Mandara |
 | `--with-skwir-mime` | 将图片/视频/音乐/文本/文档/压缩包默认打开方式统一设为 `skwir view` |
-| `--with-shorin-extras` | 安装 `packages/shorin-optional.txt` 中的可选增强包（`niri-sidebar-git`/`nirius`/`wl-longshot-git`/`shorin-contrib-git` 等） |
+| `--with-shorin-extras` | 安装 `packages/shorin-optional.txt` 中的可选增强包（需配合 `[shorin-arch]` / `[archlinuxcn]` 源或 AUR；单包失败会自动跳过） |
 | `--clean-conflicts` | 停用冲突的旧通知/状态栏/OSD 守护进程 |
 | `--profile <name>` | 强制指定 `compact-768p` / `fhd-1080p` / `qhd-1440p` / `uhd-4k` |
 | `--gpu-tier <tier>` | 强制指定 `low` / `high` |
@@ -97,7 +99,7 @@ cd aether-niri
 
 ## 硬件备注（Surface 设备）
 
-本方案在 **Microsoft Surface Laptop 4** 上配合 `[linux-surface]` 源的 `linux-surface` + `iptsd` 实测通过（触摸屏自动通过 `50-iptsd.rules` 与 `iptsd@.service` 启用）。普通 PC 无需安装 `linux-surface`。
+本方案在 **Microsoft Surface Laptop 4** 上配合 `[linux-surface]` 源的 `linux-surface` + `iptsd` 实测通过（触摸屏自动通过 `50-iptsd.rules` 与 `iptsd@.service` 启用）。普通 PC 无需安装 `linux-surface`。如需自动检测并安装显卡等硬件驱动，可在 `[shorin-arch]` 启用后手动安装 `chwd-arch-git` 并运行 `sudo chwd -a`。
 
 ## 回滚与维护
 

@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Merge, pixel-deduplicate, convert to PNG, and sequentially rename wallpapers."""
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".avif"}
+DEFAULT_DIR = Path.home() / "Pictures" / "Wallpapers"
+
+
+def find_magick() -> str | None:
+    return shutil.which("magick") or shutil.which("convert")
+
+
+def image_signature(path: Path) -> tuple[str, int]:
+    """Return (pixel_sha256_or_file_sha256, pixel_area)."""
+    try:
+        from PIL import Image
+
+        with Image.open(path) as img:
+            rgba = img.convert("RGBA")
+            h = hashlib.sha256()
+            h.update(f"{rgba.width}x{rgba.height}:".encode("ascii"))
+            h.update(rgba.tobytes())
+            return h.hexdigest(), rgba.width * rgba.height
+    except Exception:
+        data = path.read_bytes()
+        return hashlib.sha256(data).hexdigest(), len(data)
+
+
+def convert_to_png(src: Path, dst: Path, magick_bin: str | None) -> bool:
+    try:
+        from PIL import Image
+
+        with Image.open(src) as img:
+            img.save(dst, format="PNG")
+        return dst.exists() and dst.stat().st_size > 0
+    except Exception:
+        pass
+    if magick_bin:
+        res = subprocess.run([magick_bin, str(src), str(dst)], check=False, capture_output=True)
+        return res.returncode == 0 and dst.exists() and dst.stat().st_size > 0
+    return False
+
+
+def get_mandara_current_wallpaper() -> Path | None:
+    if not shutil.which("mandara"):
+        return None
+    try:
+        res = subprocess.run(
+            ["mandara", "msg", "--json", "wallpaper", "current"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            data = json.loads(res.stdout)
+            raw = (
+                data.get("data", {}).get("path")
+                or data.get("data", {}).get("global")
+                or data.get("global")
+            )
+            if raw:
+                return Path(raw).resolve()
+    except Exception:
+        pass
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="合并目录中的壁纸、按像素哈希去重、统一转为 PNG 并顺序重命名"
+    )
+    parser.add_argument(
+        "-d", "--dir", type=Path, default=DEFAULT_DIR, help=f"壁纸根目录（默认 {DEFAULT_DIR}）"
+    )
+    parser.add_argument(
+        "--prefix", type=str, default="wallpaper_", help="输出文件名前缀（默认 wallpaper_）"
+    )
+    parser.add_argument("--dry-run", action="store_true", help="仅预览处理计划，不修改磁盘文件")
+    args = parser.parse_args()
+
+    root = args.dir.expanduser().resolve()
+    if not root.is_dir():
+        print(f"Error: 目录不存在: {root}", file=sys.stderr)
+        return 1
+
+    all_images = sorted(
+        p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTS
+    )
+    if not all_images:
+        print(f"未在 {root} 中找到图片文件。")
+        return 0
+
+    candidates = []
+    for p in all_images:
+        sig, area = image_signature(p)
+        is_root = 0 if p.parent == root else 1
+        is_png = 0 if p.suffix.lower() == ".png" else 1
+        candidates.append((is_root, is_png, -area, -p.stat().st_size, str(p), p, sig))
+    candidates.sort()
+
+    seen: dict[str, Path] = {}
+    survivors: list[Path] = []
+    duplicates: list[Path] = []
+    dup_to_survivor: dict[Path, Path] = {}
+    for _, _, _, _, _, p, sig in candidates:
+        if sig in seen:
+            duplicates.append(p)
+            dup_to_survivor[p.resolve()] = seen[sig].resolve()
+        else:
+            seen[sig] = p
+            survivors.append(p)
+
+    to_convert = [p for p in survivors if p.suffix.lower() != ".png"]
+    pad = max(3, len(str(len(survivors))))
+
+    print(
+        f"扫描: {len(all_images)} | 重复删除: {len(duplicates)} | "
+        f"转 PNG: {len(to_convert)} | 保留: {len(survivors)}"
+    )
+    if args.dry_run:
+        print("[DRY-RUN] 未修改任何文件。")
+        return 0
+
+    magick_bin = find_magick()
+    for p in duplicates:
+        p.unlink(missing_ok=True)
+
+    staged: list[tuple[Path, Path]] = []
+    remap: dict[Path, Path] = {}
+    for idx, src in enumerate(survivors, start=1):
+        tmp_path = root / f"__tmp_org_{idx:0{pad}d}.png"
+        if src.suffix.lower() == ".png":
+            src.replace(tmp_path)
+        else:
+            if not convert_to_png(src, tmp_path, magick_bin):
+                print(f"[WARN] PNG 转换失败，保留原文件: {src}", file=sys.stderr)
+                continue
+            src.unlink(missing_ok=True)
+        final_path = root / f"{args.prefix}{idx:0{pad}d}.png"
+        staged.append((tmp_path, final_path))
+        remap[src.resolve()] = final_path.resolve()
+
+    for tmp_path, final_path in staged:
+        tmp_path.replace(final_path)
+
+    # Remove empty subdirectories
+    for d in sorted((p for p in root.rglob("*") if p.is_dir()), reverse=True):
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+
+    active_wp = get_mandara_current_wallpaper()
+    if active_wp:
+        target_wp = remap.get(active_wp)
+        if not target_wp and active_wp in dup_to_survivor:
+            target_wp = remap.get(dup_to_survivor[active_wp])
+        if target_wp and target_wp.is_file():
+            subprocess.run(
+                ["mandara", "msg", "wallpaper", "set", str(target_wp)],
+                check=False,
+                capture_output=True,
+            )
+
+    print(f"完成! 已整理为 {len(staged)} 张 PNG ({args.prefix}{1:0{pad}d}.png .. {args.prefix}{len(staged):0{pad}d}.png)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

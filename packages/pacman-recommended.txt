@@ -31,7 +31,6 @@ gpu-screen-recorder
 gnome-keyring
 fcitx5-im
 fcitx5-rime
-python-pywalfox
 flatpak
 bazaar
 snapper

@@ -174,20 +174,36 @@ if $WITH_SKWIR_MIME; then
 fi
 record_target ".vimrc"
 record_target ".gtkrc-2.0"
+HIDE_DESKTOP_CLUTTER=(
+    btop.desktop
+    nvtop.desktop
+    vim.desktop
+    org.neovim.nvim.desktop
+    yazi.desktop
+    lstopo.desktop
+    qv4l2.desktop
+    qvidcap.desktop
+    kbd-layout-viewer5.desktop
+    org.fcitx.Fcitx5.desktop
+    org.fcitx.fcitx5-migrator.desktop
+)
+
 record_target ".local/bin/dark-fm"
 record_target ".local/bin/random-anime-wallpaper-mandara"
 record_target ".local/bin/batch-download-wallpapers"
+record_target ".local/bin/organize-wallpapers"
 record_target ".local/bin/wl-longshot-accent"
 record_target ".local/bin/xterm"
 record_target ".local/share/dark-gtk-config"
 record_target ".local/share/fcitx5/rime/default.custom.yaml"
 record_target ".local/share/fcitx5/rime/rime_ice.custom.yaml"
+record_target ".local/share/fcitx5/themes/Mandara"
 record_target ".local/share/applications/wl-longshot.desktop"
 record_target ".local/share/applications/qq.desktop"
 record_target "Templates/new"
 record_target "Templates/new.sh"
 record_target ".cache/wal/colors.json"
-for dname in thunar.desktop org.gnome.Nautilus.desktop firefox.desktop; do
+for dname in thunar.desktop org.gnome.Nautilus.desktop firefox.desktop "${HIDE_DESKTOP_CLUTTER[@]}"; do
     if [ -f "/usr/share/applications/$dname" ]; then
         record_target ".local/share/applications/$dname"
     fi
@@ -343,7 +359,12 @@ if ! $SKIP_PACKAGES; then
                 OPT_PKGS=$(read_pkgs "$REPO_ROOT/packages/shorin-optional.txt")
                 echo "[2/6] 使用 $AUR_HELPER 安装可选增强包 (shorin-optional.txt)..."
                 # shellcheck disable=SC2086
-                $AUR_HELPER -S --needed --noconfirm $OPT_PKGS || echo "[WARN] 部分可选增强包未成功安装，跳过继续。" >&2
+                if ! $AUR_HELPER -S --needed --noconfirm $OPT_PKGS; then
+                    echo "[WARN] 批量安装部分可选包失败，改为逐个尝试..." >&2
+                    for opkg in $OPT_PKGS; do
+                        $AUR_HELPER -S --needed --noconfirm "$opkg" || echo "[WARN] 跳过可选包: $opkg" >&2
+                    done
+                fi
             else
                 echo "[WARN] 未检测到 yay 或 paru，跳过 packages/shorin-optional.txt。" >&2
             fi
@@ -362,6 +383,12 @@ if ! $SKIP_PACKAGES; then
 
         sudo systemctl enable --now power-profiles-daemon.service 2>/dev/null || true
         sudo systemctl enable wpa_supplicant.service NetworkManager.service 2>/dev/null || true
+        if systemctl is-active --quiet iwd.service 2>/dev/null || grep -rqiE 'wifi\.backend[[:space:]]*=[[:space:]]*iwd' /etc/NetworkManager/conf.d/ 2>/dev/null; then
+            echo "[WARN] 检测到正在使用 iwd 作为 Wi-Fi 后端。Mandara 切换 Wi-Fi 建议使用 wpa_supplicant。" >&2
+            echo "       为避免中断当前连接，安装器未自动停用 iwd；请在有线或方便重连时手动切换：" >&2
+            echo "       1) 移除 /etc/NetworkManager/conf.d/ 中包含 wifi.backend=iwd 的配置" >&2
+            echo "       2) sudo systemctl disable --now iwd && sudo systemctl enable --now wpa_supplicant && sudo systemctl restart NetworkManager" >&2
+        fi
     else
         echo "[WARN] 未检测到 pacman，跳过自动装包（可加 --skip-packages）。"
     fi
@@ -526,7 +553,7 @@ tmp_path.replace(dst_path)
 PYMIME
 fi
 
-for lb in dark-fm random-anime-wallpaper-mandara batch-download-wallpapers wl-longshot-accent; do
+for lb in dark-fm random-anime-wallpaper-mandara batch-download-wallpapers organize-wallpapers wl-longshot-accent; do
     prepare_deploy_target "$HOME/.local/bin/$lb"
     cp -f "$DOTS/local-bin/$lb" "$HOME/.local/bin/$lb"
     chmod +x "$HOME/.local/bin/$lb"
@@ -600,6 +627,43 @@ dst.write_text("".join(out_lines), encoding="utf-8")
 PYDESK
 }
 
+set_desktop_nodisplay() {
+    local src="$1" dst="$2"
+    python3 - "$src" "$dst" <<'PYND'
+import sys
+from pathlib import Path
+
+src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+lines = src.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+out = []
+in_entry = False
+entry_seen = False
+nd_set = False
+for line in lines:
+    stripped = line.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+        if in_entry and not nd_set:
+            out.append("NoDisplay=true\n")
+            nd_set = True
+        in_entry = (stripped == "[Desktop Entry]")
+        if in_entry:
+            entry_seen = True
+        out.append(line)
+        continue
+    if in_entry and stripped.startswith("NoDisplay="):
+        out.append("NoDisplay=true\n")
+        nd_set = True
+    else:
+        out.append(line)
+if entry_seen and not nd_set:
+    if out and not out[-1].endswith("\n"):
+        out[-1] += "\n"
+    out.append("NoDisplay=true\n")
+dst.parent.mkdir(parents=True, exist_ok=True)
+dst.write_text("".join(out), encoding="utf-8")
+PYND
+}
+
 DARK_FM_PREFIX="$HOME/.local/bin/dark-fm "
 if [[ "$HOME" == *" "* ]]; then
     DARK_FM_PREFIX="\"$HOME/.local/bin/dark-fm\" "
@@ -610,19 +674,23 @@ for dname in thunar.desktop org.gnome.Nautilus.desktop; do
         patch_desktop_exec "/usr/share/applications/$dname" "$HOME/.local/share/applications/$dname" "$DARK_FM_PREFIX"
     fi
 done
+if [ -f "$HOME/.local/share/applications/org.gnome.Nautilus.desktop" ] && { command -v skwir >/dev/null 2>&1 || [ -f /usr/share/applications/org.skwir.skwir.desktop ]; }; then
+    set_desktop_nodisplay "$HOME/.local/share/applications/org.gnome.Nautilus.desktop" "$HOME/.local/share/applications/org.gnome.Nautilus.desktop"
+fi
 if [ -f "/usr/share/applications/firefox.desktop" ]; then
     prepare_deploy_target "$HOME/.local/share/applications/firefox.desktop"
     patch_desktop_exec "/usr/share/applications/firefox.desktop" "$HOME/.local/share/applications/firefox.desktop" "env GTK_THEME=adw-gtk3-dark "
 fi
 if [ -f "/usr/share/applications/qq.desktop" ] && [ -f "/usr/share/applications/linuxqq-wayland-fix.desktop" ]; then
     prepare_deploy_target "$HOME/.local/share/applications/qq.desktop"
-    cp -f "/usr/share/applications/qq.desktop" "$HOME/.local/share/applications/qq.desktop"
-    if grep -q '^NoDisplay=' "$HOME/.local/share/applications/qq.desktop"; then
-        sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$HOME/.local/share/applications/qq.desktop"
-    else
-        printf '\nNoDisplay=true\n' >> "$HOME/.local/share/applications/qq.desktop"
-    fi
+    set_desktop_nodisplay "/usr/share/applications/qq.desktop" "$HOME/.local/share/applications/qq.desktop"
 fi
+for dname in "${HIDE_DESKTOP_CLUTTER[@]}"; do
+    if [ -f "/usr/share/applications/$dname" ]; then
+        prepare_deploy_target "$HOME/.local/share/applications/$dname"
+        set_desktop_nodisplay "/usr/share/applications/$dname" "$HOME/.local/share/applications/$dname"
+    fi
+done
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
 # Flatpak 深色主题与中文字体穿透（测试模式下跳过）
@@ -677,7 +745,7 @@ if command -v niri >/dev/null 2>&1; then
     niri validate -c "$HOME/.config/niri/config.kdl"
 fi
 if [[ -z "${AETHER_NO_SIGNAL:-}" ]] && [ -n "${WAYLAND_DISPLAY:-}" ] && command -v fcitx5 >/dev/null 2>&1; then
-    pgrep -x fcitx5 >/dev/null 2>&1 || (nohup fcitx5 -d >/dev/null 2>&1 &)
+    pgrep -x fcitx5 >/dev/null 2>&1 || systemctl --user start app-org.fcitx.Fcitx5@autostart.service 2>/dev/null || (nohup fcitx5 -d >/dev/null 2>&1 &)
 fi
 if command -v mandara >/dev/null 2>&1 && pgrep -x mandara >/dev/null 2>&1; then
     mandara msg compositor sync 2>/dev/null || true
