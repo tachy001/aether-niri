@@ -34,6 +34,34 @@ def to_bash_path(p: Path) -> str:
     return s
 
 
+def make_isolated_env(home: Path, fake_bin: Path, runtime_dir: Path | None = None) -> dict[str, str]:
+    env = os.environ.copy()
+    env["HOME"] = to_bash_path(home)
+    env["USERPROFILE"] = str(home)
+    env["XDG_CONFIG_HOME"] = str(home / ".config")
+    env["XDG_DATA_HOME"] = str(home / ".local" / "share")
+    env["XDG_CACHE_HOME"] = str(home / ".cache")
+    if runtime_dir is not None:
+        env["XDG_RUNTIME_DIR"] = to_bash_path(runtime_dir)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["AETHER_NO_SIGNAL"] = "1"
+    env["PATH"] = f"{to_bash_path(fake_bin)}:{env.get('PATH', '')}"
+    env["MSYS"] = "winsymlinks:lnk"
+    return env
+
+
+def run_bash(args: list[str], env: dict[str, str] | None = None):
+    return subprocess.run(
+        args,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+    )
+
+
 class TestDetectAndAdapt(unittest.TestCase):
     def setUp(self):
         self.mod = load_detect_and_adapt()
@@ -188,6 +216,8 @@ class TestDetectAndAdapt(unittest.TestCase):
             self.assertEqual((outputs[0]["logical_width"], outputs[0]["logical_height"]), (1440, 2560))
             self.assertEqual(outputs[1]["transform"], "flipped-90")
             self.assertEqual(outputs[2]["transform"], "normal")
+            # Rotated 2560x1440 must pick qhd-1440p (based on physical short edge 1440), NOT uhd-4k
+            self.assertEqual(self.mod.pick_profile(min(outputs[0]["width"], outputs[0]["height"])), "qhd-1440p")
 
             kdl = display_kdl.read_text(encoding="utf-8")
             self.assertIn('transform "90"', kdl)
@@ -213,7 +243,7 @@ class TestBashScripts(unittest.TestCase):
             if "python" in first_line:
                 ast.parse(s.read_text(encoding="utf-8"), filename=str(s))
             else:
-                res = subprocess.run([BASH_BIN, "-n", to_bash_path(s)], capture_output=True, text=True)
+                res = run_bash([BASH_BIN, "-n", to_bash_path(s)])
                 self.assertEqual(res.returncode, 0, f"bash -n failed for {s}: {res.stderr}")
 
     @unittest.skipUnless(BASH_BIN, "bash not available")
@@ -239,13 +269,17 @@ class TestBashScripts(unittest.TestCase):
                 'root=$(resolve_app_root 300); '
                 'echo "ROOT=$root"; '
                 'echo "SELF_PROT=$(resolve_app_root 100 && echo BAD || echo OK)"; '
+                'echo "XWAYLAND_CAP=$(is_protected_comm Xwayland && echo OK || echo BAD)"; '
+                'echo "DBUS_PROT=$(is_protected_comm dbus-daemon && echo OK || echo BAD)"; '
                 'mapfile -t raw < <(get_descendants "$root"); '
                 'echo "SAFE=$(filter_protected_pids "${raw[@]}" | tr "\\n" " ")"'
             )
-            res = subprocess.run([BASH_BIN, "-c", cmd], capture_output=True, text=True)
+            res = run_bash([BASH_BIN, "-c", cmd])
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("ROOT=200", res.stdout)
             self.assertIn("SELF_PROT=OK", res.stdout)
+            self.assertIn("XWAYLAND_CAP=OK", res.stdout)
+            self.assertIn("DBUS_PROT=OK", res.stdout)
             self.assertIn("SAFE=200 300", res.stdout)
             self.assertNotIn("100", res.stdout.split("SAFE=")[1])
             self.assertNotIn("400", res.stdout.split("SAFE=")[1])
@@ -259,7 +293,7 @@ class TestBashScripts(unittest.TestCase):
             xprop = fake_bin / "xprop"
             xprop.write_text("""#!/usr/bin/env bash
 case "$*" in
-  *"_NET_CLIENT_LIST"*) echo "_NET_CLIENT_LIST(WINDOW): window id # 0x100, 0x200" ;;
+  *"_NET_CLIENT_LIST"*) echo "_NET_CLIENT_LIST(WINDOW): window id # 0x100, 0x200, 0x300, 0x400" ;;
   *"_NET_ACTIVE_WINDOW"*) echo "_NET_ACTIVE_WINDOW(WINDOW): window id # 0x100" ;;
   *"0x100"*"_NET_WM_NAME"*) echo '_NET_WM_NAME = "Other Focused"' ;;
   *"0x100"*"WM_CLASS"*) echo 'WM_CLASS = "other", "Other"' ;;
@@ -267,23 +301,39 @@ case "$*" in
   *"0x200"*"_NET_WM_NAME"*) echo '_NET_WM_NAME = "Target App"' ;;
   *"0x200"*"WM_CLASS"*) echo 'WM_CLASS = "target", "Target"' ;;
   *"0x200"*"_NET_WM_PID"*) echo "_NET_WM_PID = 2222" ;;
+  *"0x300"*"_NET_WM_NAME"*) echo '_NET_WM_NAME = "xterm"' ;;
+  *"0x300"*"WM_CLASS"*) echo 'WM_CLASS = "xterm", "XTerm"' ;;
+  *"0x300"*"_NET_WM_PID"*) echo "_NET_WM_PID = 3333" ;;
+  *"0x400"*"_NET_WM_NAME"*) echo '_NET_WM_NAME = "xterm"' ;;
+  *"0x400"*"WM_CLASS"*) echo 'WM_CLASS = "xterm", "XTerm"' ;;
+  *"0x400"*"_NET_WM_PID"*) echo "_NET_WM_PID = 4444" ;;
 esac
 """, encoding="utf-8")
             xprop.chmod(0o755)
             cmd = f'PATH="{to_bash_path(fake_bin)}:$PATH"; source "{script}"; resolve_xwayland_pid "Target App" "target"'
-            res = subprocess.run([BASH_BIN, "-c", cmd], capture_output=True, text=True)
+            res = run_bash([BASH_BIN, "-c", cmd])
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(res.stdout.strip(), "2222")
 
+            # Duplicate title + WM_CLASS with different PIDs must refuse to guess
+            cmd_dup = f'PATH="{to_bash_path(fake_bin)}:$PATH"; source "{script}"; resolve_xwayland_pid "xterm" "xterm"'
+            res_dup = run_bash([BASH_BIN, "-c", cmd_dup])
+            self.assertNotEqual(res_dup.returncode, 0)
+
             # Unique WM_CLASS fallback when title differs
             cmd_fb = f'PATH="{to_bash_path(fake_bin)}:$PATH"; source "{script}"; resolve_xwayland_pid "Changed Title" "target"'
-            res_fb = subprocess.run([BASH_BIN, "-c", cmd_fb], capture_output=True, text=True)
+            res_fb = run_bash([BASH_BIN, "-c", cmd_fb])
             self.assertEqual(res_fb.returncode, 0, res_fb.stderr)
             self.assertEqual(res_fb.stdout.strip(), "2222")
 
+            # Active window title matches but WM_CLASS disagrees -> must NOT match
+            cmd_mismatch = f'PATH="{to_bash_path(fake_bin)}:$PATH"; source "{script}"; resolve_xwayland_pid "Other Focused" "wrongclass"'
+            res_mismatch = run_bash([BASH_BIN, "-c", cmd_mismatch])
+            self.assertNotEqual(res_mismatch.returncode, 0)
+
             # Unmatched window must NOT fall back to active window 1111
             cmd_miss = f'PATH="{to_bash_path(fake_bin)}:$PATH"; source "{script}"; resolve_xwayland_pid "Nonexistent" "none"'
-            res_miss = subprocess.run([BASH_BIN, "-c", cmd_miss], capture_output=True, text=True)
+            res_miss = run_bash([BASH_BIN, "-c", cmd_miss])
             self.assertNotEqual(res_miss.returncode, 0)
 
     @unittest.skipUnless(BASH_BIN, "bash not available")
@@ -295,7 +345,7 @@ esac
             ["--display-mode", "x11"],
             ["--profile"],
         ):
-            res = subprocess.run([BASH_BIN, inst, *args], capture_output=True, text=True)
+            res = run_bash([BASH_BIN, inst, *args])
             self.assertNotEqual(res.returncode, 0, f"Expected failure for {args}")
 
         # --dry-run without python3 in PATH must fail cleanly before writing anything
@@ -304,10 +354,8 @@ esac
             empty_bin.mkdir()
             fake_home = Path(td) / "home"
             fake_home.mkdir()
-            res = subprocess.run(
-                [BASH_BIN, "-c", f'PATH="{to_bash_path(empty_bin)}" HOME="{to_bash_path(fake_home)}" "{BASH_BIN}" "{inst}" --dry-run'],
-                capture_output=True,
-                text=True,
+            res = run_bash(
+                [BASH_BIN, "-c", f'PATH="{to_bash_path(empty_bin)}" HOME="{to_bash_path(fake_home)}" USERPROFILE="{fake_home}" "{BASH_BIN}" "{inst}" --dry-run']
             )
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("python3", res.stderr)
@@ -328,20 +376,26 @@ esac
             orig_kitty.parent.mkdir(parents=True)
             orig_kitty.write_text("font_size 14.0\n", encoding="utf-8")
 
-            # Pre-existing mimeapps.list with custom HTTP handler
+            # Pre-existing mimeapps.list with custom HTTP handler and duplicate key
             orig_mime = home / ".config/mimeapps.list"
             orig_mime.write_text(
                 "[Default Applications]\n"
+                "x-scheme-handler/http=firefox.desktop\n"
                 "x-scheme-handler/http=chromium.desktop\n"
                 "x-scheme-handler/https=chromium.desktop\n",
                 encoding="utf-8",
             )
 
-            # Pre-existing Firefox profiles under both roots (with CRLF profiles.ini)
+            # Pre-existing Firefox profiles under both roots (with CRLF profiles.ini) + external profile outside $HOME
+            ext_ff = Path(td) / "external-ff-profile"
+            ext_ff.mkdir(parents=True)
             ff1 = home / ".config/mozilla/firefox/abc.default-release"
             ff1.mkdir(parents=True)
             (home / ".config/mozilla/firefox/profiles.ini").write_bytes(
-                b"[Profile0]\r\nName=default-release\r\nIsRelative=1\r\nPath=abc.default-release\r\n"
+                (
+                    "[Profile0]\r\nName=default-release\r\nIsRelative=1\r\nPath=abc.default-release\r\n"
+                    f"[Profile1]\r\nName=external\r\nIsRelative=0\r\nPath={to_bash_path(ext_ff)}\r\n"
+                ).encode("utf-8")
             )
             ff2 = home / ".mozilla/firefox/xyz.default-release"
             ff2.mkdir(parents=True)
@@ -349,7 +403,7 @@ esac
                 b"[Profile0]\r\nName=default-release\r\nIsRelative=1\r\nPath=xyz.default-release\r\n"
             )
 
-            # Provide python3 shim if Git Bash doesn't have python3
+            # Provide python3/flock shims if Git Bash doesn't have them
             py_exe = shutil.which("python") or shutil.which("python3")
             if py_exe:
                 (fake_bin / "python3").write_text(f'#!/usr/bin/env bash\nexec "{to_bash_path(Path(py_exe))}" "$@"\n', encoding="utf-8")
@@ -358,15 +412,12 @@ esac
                 (fake_bin / "flock").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
                 (fake_bin / "flock").chmod(0o755)
 
-            env = os.environ.copy()
-            env["HOME"] = to_bash_path(home)
-            env["PATH"] = f"{to_bash_path(fake_bin)}:{env.get('PATH', '')}"
-            env["MSYS"] = "winsymlinks:lnk"
+            env = make_isolated_env(home, fake_bin, Path(td))
 
             # First install
-            res1 = subprocess.run(
+            res1 = run_bash(
                 [BASH_BIN, inst, "--skip-packages", "--with-skwir-mime", "--profile", "fhd-1080p", "--gpu-tier", "high", "-y"],
-                capture_output=True, text=True, env=env,
+                env=env,
             )
             self.assertEqual(res1.returncode, 0, f"stdout:\n{res1.stdout}\nstderr:\n{res1.stderr}")
             first_backup = (home / ".last-aether-niri-backup").read_text(encoding="utf-8").strip()
@@ -380,24 +431,25 @@ esac
             self.assertIn("x-scheme-handler/http=chromium.desktop", mime_after)
             self.assertIn("image/png=org.skwir.skwir.view.desktop", mime_after)
 
-            # Verify both Firefox profiles received user.js
+            # Verify both Firefox profiles inside $HOME received user.js; external profile untouched
             self.assertTrue((ff1 / "user.js").is_file())
             self.assertTrue((ff2 / "user.js").is_file())
+            self.assertFalse((ext_ff / "user.js").exists())
 
             # Write user private custom__custom__.kdl and reinstall
             custom_kdl = home / ".config/niri/cfg/custom__custom__.kdl"
             custom_sentinel = "// USER PRIVATE CONFIG SENTINEL\n"
             custom_kdl.write_text(custom_sentinel, encoding="utf-8")
 
-            res2 = subprocess.run(
+            res2 = run_bash(
                 [BASH_BIN, inst, "--skip-packages", "--profile", "qhd-1440p", "--gpu-tier", "low", "-y"],
-                capture_output=True, text=True, env=env,
+                env=env,
             )
             self.assertEqual(res2.returncode, 0, f"stdout:\n{res2.stdout}\nstderr:\n{res2.stderr}")
             self.assertEqual(custom_kdl.read_text(encoding="utf-8"), custom_sentinel)
 
             # Rollback to first backup
-            res_rb = subprocess.run([BASH_BIN, rollback, first_backup], capture_output=True, text=True, env=env)
+            res_rb = run_bash([BASH_BIN, rollback, first_backup], env=env)
             self.assertEqual(res_rb.returncode, 0, f"stdout:\n{res_rb.stdout}\nstderr:\n{res_rb.stderr}")
 
             # Verify original files restored and newly created files removed
@@ -443,13 +495,9 @@ esac
             ff2 = home / ".mozilla/firefox/p2.default-release"
             ff2.mkdir(parents=True)
 
-            env = os.environ.copy()
-            env["HOME"] = to_bash_path(home)
-            env["USERPROFILE"] = str(home)
-            env["PATH"] = f"{to_bash_path(fake_bin)}:{env.get('PATH', '')}"
-            env["XDG_RUNTIME_DIR"] = to_bash_path(Path(td))
+            env = make_isolated_env(home, fake_bin, Path(td))
 
-            res = subprocess.run([BASH_BIN, script, "--sync"], capture_output=True, text=True, env=env)
+            res = run_bash([BASH_BIN, script, "--sync"], env=env)
             self.assertEqual(res.returncode, 0, res.stderr)
 
             parsed = tomllib.loads(starship.read_text(encoding="utf-8"))
@@ -457,6 +505,98 @@ esac
             self.assertIn("os", parsed)
             self.assertTrue((ff1 / "chrome/userChrome.css").is_file())
             self.assertTrue((ff2 / "chrome/userChrome.css").is_file())
+            self.assertIn(
+                "toolkit.legacyUserProfileCustomizations.stylesheets",
+                (ff1 / "user.js").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                "toolkit.legacyUserProfileCustomizations.stylesheets",
+                (ff2 / "user.js").read_text(encoding="utf-8"),
+            )
+
+    @unittest.skipUnless(BASH_BIN, "bash not available")
+    def test_rollback_restores_exact_service_states(self):
+        rollback = to_bash_path(REPO_ROOT / "uninstall-rollback.sh")
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / "home"
+            home.mkdir()
+            backup = Path(td) / "backup"
+            backup.mkdir()
+            fake_bin = Path(td) / "bin"
+            fake_bin.mkdir()
+            log_file = Path(td) / "systemctl.log"
+            systemctl = fake_bin / "systemctl"
+            systemctl.write_text(
+                f'#!/usr/bin/env bash\necho "$*" >> "{to_bash_path(log_file)}"\n',
+                encoding="utf-8",
+            )
+            systemctl.chmod(0o755)
+            (backup / "disabled-services.txt").write_text(
+                "mako.service 1 1\n"
+                "dunst.service 1 0\n"
+                "swaync.service 0 1\n",
+                encoding="utf-8",
+            )
+            env = make_isolated_env(home, fake_bin, Path(td))
+            res = run_bash([BASH_BIN, rollback, to_bash_path(backup)], env=env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            lines = log_file.read_text(encoding="utf-8").splitlines()
+            self.assertIn("--user enable --now mako.service", lines)
+            self.assertIn("--user enable dunst.service", lines)
+            self.assertIn("--user start swaync.service", lines)
+
+    @unittest.skipUnless(BASH_BIN, "bash not available")
+    def test_mandara_theme_reload_skips_external_and_traversal_firefox_profiles(self):
+        script = to_bash_path(REPO_ROOT / "dotfiles/config/niri/scripts/mandara-theme-reload")
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / "home"
+            home.mkdir()
+            ext_prof = Path(td) / "ext-ff-profile"
+            ext_prof.mkdir()
+            trav_prof = Path(td) / "trav-ff-profile"
+            trav_prof.mkdir()
+            ff_root = home / ".config/mozilla/firefox"
+            ff_root.mkdir(parents=True)
+            (ff_root / "profiles.ini").write_text(
+                f"[Profile0]\nName=ext\nIsRelative=0\nPath={ext_prof}\n"
+                "[Profile1]\nName=trav\nIsRelative=1\nPath=../../../../trav-ff-profile\n",
+                encoding="utf-8",
+            )
+            fake_bin = Path(td) / "bin"
+            fake_bin.mkdir()
+            py_exe = shutil.which("python") or shutil.which("python3")
+            if py_exe:
+                (fake_bin / "python3").write_text(f'#!/usr/bin/env bash\nexec "{to_bash_path(Path(py_exe))}" "$@"\n', encoding="utf-8")
+                (fake_bin / "python3").chmod(0o755)
+            if not shutil.which("flock"):
+                (fake_bin / "flock").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+                (fake_bin / "flock").chmod(0o755)
+
+            env = make_isolated_env(home, fake_bin, Path(td))
+            res = run_bash([BASH_BIN, script, "--sync"], env=env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertFalse((ext_prof / "user.js").exists())
+            self.assertFalse((trav_prof / "user.js").exists())
+
+    @unittest.skipUnless(BASH_BIN, "bash not available")
+    def test_install_aur_precheck_fails_without_clobbering_last_backup(self):
+        inst = to_bash_path(REPO_ROOT / "install.sh")
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / "home"
+            home.mkdir()
+            last_bp = home / ".last-aether-niri-backup"
+            last_bp.write_text("/previous/backup\n", encoding="utf-8")
+            fake_bin = Path(td) / "bin"
+            fake_bin.mkdir()
+            # Fake pacman that reports every AUR package missing
+            pacman = fake_bin / "pacman"
+            pacman.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+            pacman.chmod(0o755)
+            env = make_isolated_env(home, fake_bin, Path(td))
+            # Strip yay/paru if somehow installed on host
+            res = run_bash([BASH_BIN, inst, "-y"], env=env)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertEqual(last_bp.read_text(encoding="utf-8"), "/previous/backup\n")
 
 
 class TestStaticAndConfigFixes(unittest.TestCase):
@@ -517,10 +657,11 @@ class TestStaticAndConfigFixes(unittest.TestCase):
         self.assertIn("for _ in 1 2 3 4 5", kb)
         self.assertIn("exec skwir", kb)
 
-    def test_pacman_core_declares_xhost_and_xprop(self):
+    def test_pacman_core_declares_xhost_xprop_and_pciutils(self):
         pkgs = (REPO_ROOT / "packages/pacman-core.txt").read_text(encoding="utf-8").splitlines()
         self.assertIn("xorg-xhost", pkgs)
         self.assertIn("xorg-xprop", pkgs)
+        self.assertIn("pciutils", pkgs)
 
     def test_mimeapps_scoped_to_skwir_only(self):
         mime = (REPO_ROOT / "dotfiles/config/mimeapps.list").read_text(encoding="utf-8")
@@ -540,8 +681,7 @@ class TestStaticAndConfigFixes(unittest.TestCase):
     def test_sync_script_uses_safe_sed_atomic_writes(self):
         txt = (REPO_ROOT / "scripts/sync-from-host.sh").read_text(encoding="utf-8")
         self.assertIn("safe_sed()", txt)
-        self.assertIn("mktemp", txt)
-        self.assertIn('mv -f "$tmp" "$dst"', txt)
+        self.assertIn("tmp.replace(dst)", txt)
         self.assertIn("tomllib.loads", txt)
 
 

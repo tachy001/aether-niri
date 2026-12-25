@@ -17,6 +17,7 @@ python
 curl
 tar
 pacman-contrib
+pciutils
 inter-font
 noto-fonts
 noto-fonts-cjk

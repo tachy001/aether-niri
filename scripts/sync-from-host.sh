@@ -33,28 +33,35 @@ mkdir -p \
 safe_sed() {
     local dst="$1"
     local src="${@: -1}"
-    local sed_args=("${@:2:$#-2}")
+    local replace_tilde=false
+    if [ "${2:-}" = "--tilde" ]; then
+        replace_tilde=true
+    fi
     if [ ! -f "$src" ]; then
         echo "[WARN] 跳过不存在的源文件: $src" >&2
         return 0
     fi
-    local tmp
-    tmp=$(mktemp)
-    if sed "${sed_args[@]}" "$src" > "$tmp"; then
-        mv -f "$tmp" "$dst"
-    else
-        rm -f "$tmp"
-        echo "错误: 处理 $src 失败，已保留原目标文件 $dst。" >&2
-        return 1
-    fi
+    python3 - "$src" "$dst" "$HOST_HOME" "$replace_tilde" <<'PYREP'
+import sys
+from pathlib import Path
+
+src, dst, host_home, rep_tilde = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4] == "true"
+text = src.read_text(encoding="utf-8").replace(host_home, "__HOME__")
+if rep_tilde:
+    text = text.replace('"~/', '"__HOME__/')
+dst.parent.mkdir(parents=True, exist_ok=True)
+tmp = dst.with_suffix(dst.suffix + ".tmp")
+tmp.write_text(text, encoding="utf-8")
+tmp.replace(dst)
+PYREP
 }
 
 # 1. Niri config.kdl.tmpl & cfg/*.kdl
-safe_sed "$DOTS/config/niri/config.kdl.tmpl" "s|$HOST_HOME|__HOME__|g" "$HOST_HOME/.config/niri/config.kdl"
+safe_sed "$DOTS/config/niri/config.kdl.tmpl" "$HOST_HOME/.config/niri/config.kdl"
 
 for kdl in animation autostart blur custom__custom__ env input layout rules; do
     if [ -f "$HOST_HOME/.config/niri/cfg/${kdl}.kdl" ]; then
-        safe_sed "$DOTS/config/niri/cfg/${kdl}.kdl" "s|$HOST_HOME|__HOME__|g" "$HOST_HOME/.config/niri/cfg/${kdl}.kdl"
+        safe_sed "$DOTS/config/niri/cfg/${kdl}.kdl" "$HOST_HOME/.config/niri/cfg/${kdl}.kdl"
     fi
 done
 
@@ -65,8 +72,7 @@ cat > "$DOTS/config/niri/cfg/display.kdl" <<'KDL'
 KDL
 
 # keybinds.kdl.tmpl（将绝对路径与 ~/ 统一转为 __HOME__/）
-safe_sed "$DOTS/config/niri/cfg/keybinds.kdl.tmpl" -e "s|$HOST_HOME|__HOME__|g" -e 's|"~/|"__HOME__/|g' \
-    "$HOST_HOME/.config/niri/cfg/keybinds.kdl"
+safe_sed "$DOTS/config/niri/cfg/keybinds.kdl.tmpl" --tilde "$HOST_HOME/.config/niri/cfg/keybinds.kdl"
 
 # 2. Niri scripts
 for s in mandara-theme-reload niri-binds niri-corner-minimize niri-force-kill-window niri-pick; do
@@ -191,7 +197,7 @@ import configparser, sys
 from pathlib import Path
 
 src_path, dst_path = Path(sys.argv[1]), Path(sys.argv[2])
-src = configparser.ConfigParser(interpolation=None)
+src = configparser.ConfigParser(interpolation=None, strict=False)
 src.optionxform = str
 src.read(src_path, encoding="utf-8")
 
@@ -271,12 +277,18 @@ FISH
 for FF_ROOT in "$HOST_HOME/.config/mozilla/firefox" "$HOST_HOME/.mozilla/firefox"; do
     FF_INI="$FF_ROOT/profiles.ini"
     if [ -f "$FF_INI" ]; then
-        ACTIVE_PROF=$(awk -F= '
+        ACTIVE_PROF=$(awk '
             { sub(/\r$/, "") }
-            /^\[Profile/ { if (path != "") { print (is_rel == "0" ? path : root "/" path); exit } path=""; is_rel="1" }
-            /^Path=/ { path=$2 }
-            /^IsRelative=/ { is_rel=$2 }
-            END { if (path != "") print (is_rel == "0" ? path : root "/" path) }
+            /^\[/ {
+                if (in_prof && path != "") { print (is_rel == "0" ? path : root "/" path); exit }
+                in_prof = ($0 ~ /^\[Profile/) ? 1 : 0
+                path = ""
+                is_rel = "1"
+                next
+            }
+            in_prof && /^Path=/ { path = substr($0, 6) }
+            in_prof && /^IsRelative=/ { is_rel = substr($0, 12) }
+            END { if (in_prof && path != "") print (is_rel == "0" ? path : root "/" path) }
         ' root="$FF_ROOT" "$FF_INI")
         if [ -n "$ACTIVE_PROF" ] && [ -d "$ACTIVE_PROF" ]; then
             for f in user.js chrome/userChrome.css chrome/userContent.css; do

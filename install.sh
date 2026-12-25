@@ -136,9 +136,15 @@ BACKED_UP_MANIFEST="$BACKUP_DIR/backed-up-paths.txt"
 : > "$BACKED_UP_MANIFEST"
 DISABLED_SERVICES="$BACKUP_DIR/disabled-services.txt"
 : > "$DISABLED_SERVICES"
+INSTALLED_COMPANIONS="$BACKUP_DIR/installed-companions.txt"
+: > "$INSTALLED_COMPANIONS"
 
 BACKUP_COMMITTED=false
+SAVED_CUSTOM_KDL=""
 cleanup_uncommitted_backup() {
+    if [ -n "${SAVED_CUSTOM_KDL:-}" ] && [ -f "$SAVED_CUSTOM_KDL" ]; then
+        rm -f "$SAVED_CUSTOM_KDL"
+    fi
     if ! $BACKUP_COMMITTED && [ -d "$BACKUP_DIR" ]; then
         rm -rf "$BACKUP_DIR"
     fi
@@ -176,17 +182,26 @@ for wp in "$ASSETS"/wallpapers/default-wallpaper.*; do
 done
 
 # 收集并备份所有将被注入的 Firefox profile 文件（同时支持 profiles.ini 与 *default-release* 目录）
+# 严格重置 [section]，保留 Path= 中的 = 号，并拒绝任何 ../ 越界或 $HOME 外路径
 collect_ff_profiles() {
-    local ff_root prof
+    local ff_root prof raw_prof
     {
         for ff_root in "$HOME/.config/mozilla/firefox" "$HOME/.mozilla/firefox"; do
             if [ -f "$ff_root/profiles.ini" ]; then
-                awk -F= '
+                awk '
                     { sub(/\r$/, "") }
-                    /^\[Profile/ { if (path != "") print (is_rel == "0" ? path : root "/" path); path=""; is_rel="1" }
-                    /^Path=/ { path=$2 }
-                    /^IsRelative=/ { is_rel=$2 }
-                    END { if (path != "") print (is_rel == "0" ? path : root "/" path) }
+                    /^\[/ {
+                        if (in_prof && path != "") print (is_rel == "0" ? path : root "/" path)
+                        in_prof = ($0 ~ /^\[Profile/) ? 1 : 0
+                        path = ""
+                        is_rel = "1"
+                        next
+                    }
+                    in_prof && /^Path=/ { path = substr($0, 6) }
+                    in_prof && /^IsRelative=/ { is_rel = substr($0, 12) }
+                    END {
+                        if (in_prof && path != "") print (is_rel == "0" ? path : root "/" path)
+                    }
                 ' root="$ff_root" "$ff_root/profiles.ini"
             fi
             if [ -d "$ff_root" ]; then
@@ -198,13 +213,30 @@ collect_ff_profiles() {
     } | sort -u
 }
 
+is_inside_home() {
+    local cand="$1"
+    python3 - "$HOME" "$cand" <<'PYIN'
+import sys
+from pathlib import Path
+home = Path(sys.argv[1]).resolve()
+cand = Path(sys.argv[2]).resolve()
+try:
+    cand.relative_to(home)
+    sys.exit(0 if cand != home else 1)
+except ValueError:
+    sys.exit(1)
+PYIN
+}
+
 while IFS= read -r prof; do
     if [ -d "$prof" ]; then
-        rel_prof="${prof#"$HOME"/}"
-        if [ "$rel_prof" != "$prof" ]; then
+        if is_inside_home "$prof"; then
+            rel_prof="${prof#"$HOME"/}"
             record_target "$rel_prof/user.js"
             record_target "$rel_prof/chrome/userChrome.css"
             record_target "$rel_prof/chrome/userContent.css"
+        else
+            echo "[WARN] 跳过位于 \$HOME 之外的 Firefox profile（不备份也不修改）: $prof" >&2
         fi
     fi
 done < <(collect_ff_profiles)
@@ -214,7 +246,7 @@ echo "[1/6] 已备份现有配置到: $BACKUP_DIR"
 # 2. 安装依赖包（严格二进制优先）
 if ! $SKIP_PACKAGES; then
     if command -v pacman >/dev/null 2>&1; then
-        read_pkgs() { grep -vE '^\s*(#|$)' "$1" | xargs; }
+        read_pkgs() { { grep -vE '^\s*(#|$)' "$1" || true; } | tr -d '\r' | xargs; }
         CORE_PKGS=$(read_pkgs "$REPO_ROOT/packages/pacman-core.txt")
         echo "[2/6] 安装 Arch 官方核心依赖..."
         # shellcheck disable=SC2086
@@ -262,17 +294,17 @@ if ! $SKIP_PACKAGES; then
                         curl -fsSL "$url" -o "$TMPDIR/${tarball}"
                         expected_hash=""
                         if [ -s "$CHECKSUMS_FILE" ]; then
-                            expected_hash=$(awk -v f="$tarball" '$2 == f || $2 == "*"f {print $1; exit}' "$CHECKSUMS_FILE")
+                            expected_hash=$(awk -v f="$tarball" '$2 == f || $2 == "*"f || $2 == "./"f {print $1; exit}' "$CHECKSUMS_FILE")
                         fi
                         if [ -z "$expected_hash" ] && curl -fsSL "${url}.sha256" -o "$TMPDIR/${tarball}.sha256" 2>/dev/null; then
                             expected_hash=$(awk '{print $1; exit}' "$TMPDIR/${tarball}.sha256")
                         fi
-                        if [ -z "$expected_hash" ]; then
-                            echo "错误: 无法获取 ${tarball} 的 SHA-256 校验值，已中止安装。" >&2
+                        if [ -z "$expected_hash" ] || [[ ! "$expected_hash" =~ ^[0-9a-fA-F]{64}$ ]]; then
+                            echo "错误: 无法获取 ${tarball} 的有效 SHA-256 校验值，已中止安装。" >&2
                             exit 1
                         fi
                         actual_hash=$(sha256sum "$TMPDIR/${tarball}" | awk '{print $1}')
-                        if [ "$actual_hash" != "$expected_hash" ]; then
+                        if [ "${actual_hash,,}" != "${expected_hash,,}" ]; then
                             echo "错误: ${tarball} SHA-256 校验失败（期望: $expected_hash，实际: $actual_hash）。" >&2
                             exit 1
                         fi
@@ -282,6 +314,7 @@ if ! $SKIP_PACKAGES; then
                         if [ -n "$bin" ]; then
                             sudo install -Dm755 "$bin" "/usr/local/bin/$comp"
                             sudo ln -sf "/usr/local/bin/$comp" "/usr/bin/$comp"
+                            echo "$comp" >> "$INSTALLED_COMPANIONS"
                         fi
                     fi
                 done
@@ -304,13 +337,17 @@ require_python3
 BACKUP_COMMITTED=true
 echo "$BACKUP_DIR" > "$HOME/.last-aether-niri-backup"
 
-# 3. 可选停用冲突旧守护进程
+# 3. 可选停用冲突旧守护进程（记录原始 enabled / active 状态供精确回滚）
 if $CLEAN_CONFLICTS; then
     echo "[3/6] 停用冲突旧服务..."
     for svc in dms.service dux.service dsearch.service quickshell.service mako.service dunst.service swaync.service wlsunset.service gammastep.service swww.service cliphist.service; do
         if command -v systemctl >/dev/null 2>&1; then
-            if systemctl --user is-enabled "$svc" >/dev/null 2>&1 || systemctl --user is-active "$svc" >/dev/null 2>&1; then
-                echo "$svc" >> "$DISABLED_SERVICES"
+            was_enabled=0
+            was_active=0
+            systemctl --user is-enabled "$svc" >/dev/null 2>&1 && was_enabled=1
+            systemctl --user is-active "$svc" >/dev/null 2>&1 && was_active=1
+            if [[ "$was_enabled" -eq 1 || "$was_active" -eq 1 ]]; then
+                echo "$svc $was_enabled $was_active" >> "$DISABLED_SERVICES"
             fi
             systemctl --user disable --now "$svc" 2>/dev/null || true
         fi
@@ -322,39 +359,71 @@ else
     echo "[3/6] 保留现有服务（如需停用冲突旧守护进程请加 --clean-conflicts）。"
 fi
 
-# 4. 部署配置文件与模板渲染
+# 4. 部署配置文件与模板渲染（不跟随目标符号链接，避免改写 stow 等外部真实文件）
 echo "[4/6] 部署配置文件到 $HOME ..."
 mkdir -p "$HOME/.config" "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/Pictures/Wallpapers"
 
+prepare_deploy_target() {
+    local target="$1"
+    if [ -L "$target" ]; then
+        rm -f "$target"
+    fi
+}
+
+deploy_dir() {
+    local src="$1" dst="$2"
+    python3 - "$src" "$dst" <<'PYDEPLOY'
+import shutil, sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+dst = Path(sys.argv[2])
+
+if dst.is_symlink() or dst.is_file():
+    dst.unlink()
+dst.mkdir(parents=True, exist_ok=True)
+
+for item in src.rglob("*"):
+    rel = item.relative_to(src)
+    target = dst / rel
+    if item.is_dir():
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        target.mkdir(parents=True, exist_ok=True)
+    else:
+        if target.is_symlink():
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item, target)
+PYDEPLOY
+}
+
 # 保护用户已有最高优先级私有配置 custom__custom__.kdl
-SAVED_CUSTOM_KDL=""
 if [ -f "$HOME/.config/niri/cfg/custom__custom__.kdl" ]; then
     SAVED_CUSTOM_KDL=$(mktemp)
     cp -a "$HOME/.config/niri/cfg/custom__custom__.kdl" "$SAVED_CUSTOM_KDL"
 fi
 
-cp -rf "$DOTS/config/niri" "$HOME/.config/"
+for dir_item in niri mandara kitty fastfetch yazi btop cava fontconfig gtk-3.0 gtk-4.0 skwir xdg-desktop-portal; do
+    deploy_dir "$DOTS/config/$dir_item" "$HOME/.config/$dir_item"
+done
 if [ -n "$SAVED_CUSTOM_KDL" ]; then
+    rm -f "$HOME/.config/niri/cfg/custom__custom__.kdl"
     cp -a "$SAVED_CUSTOM_KDL" "$HOME/.config/niri/cfg/custom__custom__.kdl"
     rm -f "$SAVED_CUSTOM_KDL"
+    SAVED_CUSTOM_KDL=""
 fi
 
-cp -rf "$DOTS/config/mandara" "$HOME/.config/"
-cp -rf "$DOTS/config/kitty" "$HOME/.config/"
-cp -rf "$DOTS/config/fastfetch" "$HOME/.config/"
-cp -rf "$DOTS/config/yazi" "$HOME/.config/"
-cp -rf "$DOTS/config/btop" "$HOME/.config/"
-cp -rf "$DOTS/config/cava" "$HOME/.config/"
-cp -rf "$DOTS/config/fontconfig" "$HOME/.config/"
-cp -rf "$DOTS/config/gtk-3.0" "$HOME/.config/"
-cp -rf "$DOTS/config/gtk-4.0" "$HOME/.config/"
-cp -rf "$DOTS/config/skwir" "$HOME/.config/"
-cp -rf "$DOTS/config/xdg-desktop-portal" "$HOME/.config/"
 mkdir -p "$HOME/.config/fish/conf.d"
+prepare_deploy_target "$HOME/.config/fish/conf.d/mandara-niri.fish"
 cp -f "$DOTS/config/fish/conf.d/mandara-niri.fish" "$HOME/.config/fish/conf.d/mandara-niri.fish"
+prepare_deploy_target "$HOME/.config/starship.toml"
 cp -f "$DOTS/config/starship.toml" "$HOME/.config/starship.toml"
 
 if $WITH_SKWIR_MIME && [ -f "$DOTS/config/mimeapps.list" ]; then
+    # 不提前删除符号链接，先读取原关联，再用 tmp_path.replace() 原子替换，绝不改写外部目标
     python3 - "$DOTS/config/mimeapps.list" "$HOME/.config/mimeapps.list" <<'PYMIME'
 import configparser
 import sys
@@ -363,11 +432,11 @@ from pathlib import Path
 src_path = Path(sys.argv[1])
 dst_path = Path(sys.argv[2])
 
-src = configparser.ConfigParser(interpolation=None)
+src = configparser.ConfigParser(interpolation=None, strict=False)
 src.optionxform = str
 src.read(src_path, encoding="utf-8")
 
-dst = configparser.ConfigParser(interpolation=None)
+dst = configparser.ConfigParser(interpolation=None, strict=False)
 dst.optionxform = str
 if dst_path.is_file():
     dst.read(dst_path, encoding="utf-8")
@@ -380,11 +449,14 @@ if src.has_section("Default Applications"):
         dst.set("Default Applications", key, val)
 
 dst_path.parent.mkdir(parents=True, exist_ok=True)
-with dst_path.open("w", encoding="utf-8") as fh:
+tmp_path = dst_path.with_suffix(".list.tmp")
+with tmp_path.open("w", encoding="utf-8") as fh:
     dst.write(fh, space_around_delimiters=False)
+tmp_path.replace(dst_path)
 PYMIME
 fi
 
+prepare_deploy_target "$HOME/.local/bin/dark-fm"
 cp -f "$DOTS/local-bin/dark-fm" "$HOME/.local/bin/dark-fm"
 chmod +x "$HOME/.local/bin/dark-fm" "$HOME/.config/niri/scripts/"*
 
@@ -405,11 +477,15 @@ render_tmpl "$HOME/.config/mandara/config.toml.tmpl" "$HOME/.config/mandara/conf
 
 # 默认壁纸
 for wp in "$ASSETS"/wallpapers/default-wallpaper.*; do
-    [ -f "$wp" ] && cp -f "$wp" "$HOME/Pictures/Wallpapers/$(basename "$wp")"
+    if [ -f "$wp" ]; then
+        prepare_deploy_target "$HOME/Pictures/Wallpapers/$(basename "$wp")"
+        cp -f "$wp" "$HOME/Pictures/Wallpapers/$(basename "$wp")"
+    fi
 done
 
 # 隔离式深色 GTK 环境（仅给文件管理器）
 DARK_CFG="$HOME/.local/share/dark-gtk-config"
+prepare_deploy_target "$DARK_CFG"
 mkdir -p "$DARK_CFG/gtk-3.0" "$DARK_CFG/gtk-4.0"
 cat > "$DARK_CFG/gtk-3.0/settings.ini" <<'INI'
 [Settings]
@@ -448,18 +524,23 @@ if [[ "$HOME" == *" "* ]]; then
 fi
 for dname in thunar.desktop org.gnome.Nautilus.desktop; do
     if [ -f "/usr/share/applications/$dname" ]; then
+        prepare_deploy_target "$HOME/.local/share/applications/$dname"
         patch_desktop_exec "/usr/share/applications/$dname" "$HOME/.local/share/applications/$dname" "$DARK_FM_PREFIX"
     fi
 done
 if [ -f "/usr/share/applications/firefox.desktop" ]; then
+    prepare_deploy_target "$HOME/.local/share/applications/firefox.desktop"
     patch_desktop_exec "/usr/share/applications/firefox.desktop" "$HOME/.local/share/applications/firefox.desktop" "env GTK_THEME=adw-gtk3-dark "
 fi
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
-# Firefox 深色极简主页注入（自动适配 ~/.config/mozilla 与 ~/.mozilla）
+# Firefox 深色极简主页注入（自动适配 ~/.config/mozilla 与 ~/.mozilla，跳过 $HOME 外未备份 profile）
 while IFS= read -r prof; do
-    if [ -d "$prof" ]; then
+    if [ -d "$prof" ] && is_inside_home "$prof"; then
         mkdir -p "$prof/chrome"
+        prepare_deploy_target "$prof/user.js"
+        prepare_deploy_target "$prof/chrome/userChrome.css"
+        prepare_deploy_target "$prof/chrome/userContent.css"
         cp -f "$DOTS/firefox/user.js" "$prof/user.js"
         cp -f "$DOTS/firefox/chrome/userChrome.css" "$prof/chrome/userChrome.css"
         cp -f "$DOTS/firefox/chrome/userContent.css" "$prof/chrome/userContent.css"

@@ -9,8 +9,8 @@ PROC_ROOT="${PROC_ROOT:-/proc}"
 # 0. 受保护进程与辅助函数（可被测试 source）
 # ==========================================
 is_protected_comm() {
-    local comm="$1"
-    [[ "$comm" =~ ^(systemd|niri|mandara|dms|bash|zsh|fish|tmux|screen|xwayland.*|sshd|login|init|sway|hyprland)$ ]]
+    local comm="${1,,}"
+    [[ "$comm" =~ ^(systemd|niri|mandara|dms|bash|zsh|fish|tmux|screen|xwayland.*|sshd|login|init|sway|hyprland|dbus-daemon|dbus-broker.*|xdg-desktop-por.*|pipewire.*|wireplumber|polkit.*|greetd|sddm.*|gdm.*|seatd)$ ]]
 }
 
 read_proc_stat() {
@@ -129,7 +129,9 @@ resolve_xwayland_pid() {
     local wids=()
     mapfile -t wids < <(grep -oE '0x[0-9a-fA-F]+' <<< "$client_list" || true)
 
-    # Pass 1: strict match (title + app_id when both present)
+    # Pass 1: strict match (title + app_id when both present).
+    # Collect ALL matching PIDs; refuse to guess if multiple distinct PIDs match.
+    local strict_pids=()
     for wid in "${wids[@]}"; do
         [[ -n "$wid" ]] || continue
         wm_name=$(xprop -id "$wid" -notype _NET_WM_NAME WM_NAME 2>/dev/null || true)
@@ -157,10 +159,20 @@ resolve_xwayland_pid() {
 
         pid=$(xprop -id "$wid" -notype _NET_WM_PID 2>/dev/null | grep -oE '[0-9]+' | head -n 1 || true)
         if [[ -n "$pid" ]]; then
-            printf '%s\n' "$pid"
-            return 0
+            strict_pids+=("$pid")
         fi
     done
+
+    if [[ "${#strict_pids[@]}" -gt 0 ]]; then
+        local unique_strict=()
+        mapfile -t unique_strict < <(printf '%s\n' "${strict_pids[@]}" | sort -u)
+        if [[ "${#unique_strict[@]}" -eq 1 ]]; then
+            printf '%s\n' "${unique_strict[0]}"
+            return 0
+        fi
+        # Ambiguous: multiple distinct PIDs share the same title/WM_CLASS
+        return 1
+    fi
 
     # Pass 2: unique WM_CLASS match fallback (only when all matching windows share one PID)
     if [[ -n "$app_id" ]]; then
@@ -192,10 +204,19 @@ resolve_xwayland_pid() {
             wm_name=$(xprop -id "$wid" -notype _NET_WM_NAME WM_NAME 2>/dev/null || true)
             wm_class=$(xprop -id "$wid" -notype WM_CLASS 2>/dev/null || true)
             local matched=false
+            local act_title_ok=false act_class_ok=false
             if [[ -n "$title" ]] && grep -Fq "\"$title\"" <<< "$wm_name"; then
-                matched=true
-            elif [[ -z "$title" && -n "$app_id" ]] && grep -Fiq "\"$app_id\"" <<< "$wm_class"; then
-                matched=true
+                act_title_ok=true
+            fi
+            if [[ -n "$app_id" ]] && grep -Fiq "\"$app_id\"" <<< "$wm_class"; then
+                act_class_ok=true
+            fi
+            if [[ -n "$title" && -n "$app_id" ]]; then
+                ($act_title_ok && $act_class_ok) && matched=true
+            elif [[ -n "$title" ]]; then
+                $act_title_ok && matched=true
+            elif [[ -n "$app_id" ]]; then
+                $act_class_ok && matched=true
             fi
             if $matched; then
                 pid=$(xprop -id "$wid" -notype _NET_WM_PID 2>/dev/null | grep -oE '[0-9]+' | head -n 1 || true)

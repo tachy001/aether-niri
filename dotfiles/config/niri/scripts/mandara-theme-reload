@@ -6,8 +6,13 @@ fi
 
 run_reload() {
 LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/mandara-theme-reload-${UID:-$(id -u)}.lock"
+mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
 exec 9>"$LOCK_FILE"
-flock -n 9 || return 0
+if $SYNC_MODE; then
+    flock -w 10 9 || return 0
+else
+    flock -n 9 || return 0
+fi
 python3 - <<'PY'
 import colorsys
 import re
@@ -97,7 +102,13 @@ color15 #f5f8ff
 starship_cfg = home / ".config/starship.toml"
 if starship_cfg.exists():
     text = starship_cfg.read_text(encoding="utf-8")
-    text = re.sub(r'^palette\s*=\s*.*$', "palette = 'colors'", text, flags=re.MULTILINE)
+    if re.search(r'^palette\s*=\s*.*$', text, flags=re.MULTILINE):
+        text = re.sub(r'^palette\s*=\s*.*$', "palette = 'colors'", text, flags=re.MULTILINE)
+    else:
+        s_lines = text.splitlines(keepends=True)
+        first_hdr = next((i for i, ln in enumerate(s_lines) if re.match(r"^\s*\[", ln)), len(s_lines))
+        s_lines.insert(first_hdr, "palette = 'colors'\n")
+        text = "".join(s_lines)
     palette_lines = [
         "[palettes.colors]\n",
         f"mustard = '{yellow}'\n",
@@ -257,36 +268,45 @@ if cava_conf.exists():
 def collect_ff_profiles(home_dir: Path):
     profiles = []
     seen = set()
+    home_resolved = home_dir.resolve()
+
+    def _add_if_inside_home(cand: Path):
+        try:
+            resolved = cand.resolve()
+            resolved.relative_to(home_resolved)
+        except (OSError, ValueError):
+            return
+        if resolved != home_resolved and resolved.is_dir() and resolved not in seen:
+            seen.add(resolved)
+            profiles.append(resolved)
+
     for ff_root in (home_dir / ".config/mozilla/firefox", home_dir / ".mozilla/firefox"):
         if not ff_root.is_dir():
             continue
         ini = ff_root / "profiles.ini"
         if ini.is_file():
+            in_prof = False
             path_val = None
             is_rel = True
             for raw_line in ini.read_text(encoding="utf-8", errors="ignore").splitlines():
                 line = raw_line.strip()
                 if line.startswith("["):
-                    if path_val:
+                    if in_prof and path_val:
                         cand = (ff_root / path_val) if is_rel else Path(path_val)
-                        if cand.is_dir() and cand not in seen:
-                            seen.add(cand)
-                            profiles.append(cand)
+                        _add_if_inside_home(cand)
+                    in_prof = line.startswith("[Profile")
                     path_val = None
                     is_rel = True
-                elif line.startswith("Path="):
+                elif in_prof and line.startswith("Path="):
                     path_val = line.split("=", 1)[1].strip()
-                elif line.startswith("IsRelative="):
+                elif in_prof and line.startswith("IsRelative="):
                     is_rel = line.split("=", 1)[1].strip() != "0"
-            if path_val:
+            if in_prof and path_val:
                 cand = (ff_root / path_val) if is_rel else Path(path_val)
-                if cand.is_dir() and cand not in seen:
-                    seen.add(cand)
-                    profiles.append(cand)
+                _add_if_inside_home(cand)
         for prof in ff_root.iterdir():
-            if prof.is_dir() and "default-release" in prof.name and prof not in seen:
-                seen.add(prof)
-                profiles.append(prof)
+            if prof.is_dir() and "default-release" in prof.name:
+                _add_if_inside_home(prof)
     return profiles
 
 ff_profiles = collect_ff_profiles(home)
@@ -365,7 +385,41 @@ if ff_profiles:
   }}
 }}
 """
+    user_js = """// Dark mode & custom CSS
+user_pref("ui.systemUsesDarkTheme", 1);
+user_pref("layout.css.prefers-color-scheme.content-override", 0);
+user_pref("browser.theme.content-theme", 0);
+user_pref("browser.theme.toolbar-theme", 0);
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+
+// Ultra-minimalist Home / New Tab page
+user_pref("browser.startup.homepage", "about:home");
+user_pref("browser.newtabpage.enabled", true);
+user_pref("browser.newtabpage.activity-stream.showSearch", true);
+user_pref("browser.newtabpage.activity-stream.feeds.topsites", false);
+user_pref("browser.newtabpage.activity-stream.showSponsoredTopSites", false);
+user_pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
+user_pref("browser.newtabpage.activity-stream.showSponsored", false);
+user_pref("browser.newtabpage.activity-stream.feeds.section.highlights", false);
+user_pref("browser.newtabpage.activity-stream.showWeather", false);
+user_pref("browser.newtabpage.activity-stream.feeds.snippets", false);
+user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.addons", false);
+user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", false);
+user_pref("browser.newtabpage.activity-stream.section.highlights.includePocket", false);
+user_pref("browser.toolbars.bookmarks.visibility", "never");
+"""
     for prof in ff_profiles:
+        user_js_path = prof / "user.js"
+        if not user_js_path.exists():
+            user_js_path.write_text(user_js, encoding="utf-8")
+        else:
+            existing_js = user_js_path.read_text(encoding="utf-8", errors="ignore")
+            if "toolkit.legacyUserProfileCustomizations.stylesheets" not in existing_js:
+                sep = "\n" if existing_js.endswith("\n") else "\n\n"
+                user_js_path.write_text(
+                    existing_js + sep + 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);\n',
+                    encoding="utf-8",
+                )
         chrome_dir = prof / "chrome"
         chrome_dir.mkdir(parents=True, exist_ok=True)
         (chrome_dir / "userChrome.css").write_text(user_chrome, encoding="utf-8")
@@ -389,11 +443,13 @@ wal_json.write_text(_json.dumps({
 }, indent=2), encoding="utf-8")
 PY
 
-pkill -USR1 -x kitty 2>/dev/null || true
-pkill -USR1 -x btop 2>/dev/null || true
-pkill -USR1 -x cava 2>/dev/null || true
-command -v pywalfox >/dev/null 2>&1 && (pywalfox update >/dev/null 2>&1 &)
-busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadAddonConfig s classicui >/dev/null 2>&1 || true
+if [[ -z "${AETHER_NO_SIGNAL:-}" ]]; then
+    pkill -USR1 -x kitty 2>/dev/null || true
+    pkill -USR1 -x btop 2>/dev/null || true
+    pkill -USR1 -x cava 2>/dev/null || true
+    command -v pywalfox >/dev/null 2>&1 && (pywalfox update >/dev/null 2>&1 &)
+    busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadAddonConfig s classicui >/dev/null 2>&1 || true
+fi
 }
 
 if $SYNC_MODE; then

@@ -48,7 +48,7 @@
     {
       "type": "command",
       "key": " ├   AGE ",
-      "text": "birth_install=$(stat -c %W / 2>/dev/null || stat -f %B /); current=$(date +%s); days_difference=$(( (current - birth_install) / 86400 )); echo $days_difference days",
+      "text": "birth_install=$(stat -c %W / 2>/dev/null || true); if [ -z \"$birth_install\" ] || [ \"$birth_install\" = \"-\" ] || [ \"$birth_install\" = \"0\" ]; then birth_install=$(stat -c %Y /etc/machine-id 2>/dev/null || true); fi; if [ -n \"$birth_install\" ] && [ \"$birth_install\" -gt 0 ] 2>/dev/null; then current=$(date +%s); echo $(( (current - birth_install) / 86400 )) days; else echo unknown; fi",
       "keyColor": "bright_blue"
     },
     {

@@ -14,7 +14,7 @@ MAX_SLOTS = 5
 
 
 def niri_json(*args):
-    out = subprocess.check_output(["niri", "msg", "--json", *args], text=True)
+    out = subprocess.check_output(["niri", "msg", "--json", *args], text=True, encoding="utf-8", errors="replace")
     return json.loads(out)
 
 
@@ -35,7 +35,10 @@ def load_stack(live_ids):
 
 
 def save_stack(stack):
-    STATE_FILE.write_text(json.dumps(stack, ensure_ascii=False, indent=2), encoding="utf-8")
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(stack, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(STATE_FILE)
 
 
 def get_active_output_size():

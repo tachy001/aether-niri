@@ -58,12 +58,32 @@ if [ -d "$BACKUP_DIR/local-bin" ]; then
     cp -a "$BACKUP_DIR/local-bin/." "$HOME/.local/bin/"
 fi
 
-# 3. 恢复 --clean-conflicts 停用的旧服务
+# 3. 精确恢复 --clean-conflicts 停用的旧服务原始状态（enabled / active）
 if [ -f "$BACKUP_DIR/disabled-services.txt" ] && command -v systemctl >/dev/null 2>&1; then
-    while IFS= read -r svc; do
+    while IFS= read -r line; do
+        line="${line%$'\r'}"
+        [ -n "$line" ] || continue
+        read -r svc was_enabled was_active <<< "$line"
         [ -n "$svc" ] || continue
-        systemctl --user enable --now "$svc" 2>/dev/null || true
+        if [ -z "${was_enabled:-}" ] || [ -z "${was_active:-}" ]; then
+            systemctl --user enable --now "$svc" 2>/dev/null || true
+        elif [ "$was_enabled" = "1" ] && [ "$was_active" = "1" ]; then
+            systemctl --user enable --now "$svc" 2>/dev/null || true
+        elif [ "$was_enabled" = "1" ]; then
+            systemctl --user enable "$svc" 2>/dev/null || true
+        elif [ "$was_active" = "1" ]; then
+            systemctl --user start "$svc" 2>/dev/null || true
+        fi
     done < "$BACKUP_DIR/disabled-services.txt"
+fi
+
+# 4. 提示已安装的伴生程序（避免在无 root 权限的回滚中静默失败）
+if [ -s "$BACKUP_DIR/installed-companions.txt" ]; then
+    echo "[NOTE] 安装时曾写入以下系统伴生程序，如需彻底移除请手动执行："
+    while IFS= read -r comp; do
+        comp="${comp%$'\r'}"
+        [ -n "$comp" ] && echo "       sudo rm -f /usr/local/bin/$comp /usr/bin/$comp"
+    done < "$BACKUP_DIR/installed-companions.txt"
 fi
 
 if command -v niri >/dev/null 2>&1 && [ -f "$HOME/.config/niri/config.kdl" ]; then

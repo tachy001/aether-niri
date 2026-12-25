@@ -237,6 +237,8 @@ def detect_outputs():
     if not outputs:
         drm = Path("/sys/class/drm")
         if drm.is_dir():
+            enabled_conns = []
+            connected_conns = []
             for conn in sorted(drm.glob("card*-*")):
                 status_file = conn / "status"
                 modes_file = conn / "modes"
@@ -245,23 +247,31 @@ def detect_outputs():
                 try:
                     if status_file.read_text(encoding="utf-8").strip() != "connected":
                         continue
-                    first_mode = modes_file.read_text(encoding="utf-8").splitlines()[0].strip()
-                    m = re.match(r"^(\d+)x(\d+)", first_mode)
-                    if m:
-                        name = re.sub(r"^card\d+-", "", conn.name)
-                        w, h = int(m.group(1)), int(m.group(2))
-                        outputs.append({
-                            "name": name,
-                            "width": w,
-                            "height": h,
-                            "logical_width": w,
-                            "logical_height": h,
-                            "refresh_hz": 60.0,
-                            "scale": 1.0,
-                            "transform": "normal",
-                        })
+                    mode_lines = [ln.strip() for ln in modes_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                    if not mode_lines:
+                        continue
+                    m = re.match(r"^(\d+)x(\d+)", mode_lines[0])
+                    if not m:
+                        continue
+                    name = re.sub(r"^card\d+-", "", conn.name)
+                    w, h = int(m.group(1)), int(m.group(2))
+                    entry = {
+                        "name": name,
+                        "width": w,
+                        "height": h,
+                        "logical_width": w,
+                        "logical_height": h,
+                        "refresh_hz": 60.0,
+                        "scale": 1.0,
+                        "transform": "normal",
+                    }
+                    connected_conns.append(entry)
+                    enabled_file = conn / "enabled"
+                    if enabled_file.is_file() and enabled_file.read_text(encoding="utf-8").strip() == "enabled":
+                        enabled_conns.append(entry)
                 except Exception:
                     continue
+            outputs = enabled_conns if enabled_conns else connected_conns
 
     if not outputs:
         outputs.append({
@@ -288,15 +298,31 @@ def pick_profile(height: int) -> str:
 
 
 def detect_gpu_tier() -> str:
+    import sys
     cpus = os.cpu_count() or 2
     if cpus <= 2:
         return "low"
-    try:
-        out = subprocess.check_output(["lspci"], text=True, stderr=subprocess.DEVNULL)
-        if re.search(r"(2nd Generation|3rd Generation|4th Generation|HD Graphics 2000|HD Graphics 3000|HD Graphics 4000|Sandy Bridge|Ivy Bridge)", out, re.I):
-            return "low"
-    except Exception:
-        pass
+    legacy_re = re.compile(
+        r"(2nd Generation|3rd Generation|4th Generation|HD Graphics 2000|HD Graphics 3000|HD Graphics 4000|Sandy Bridge|Ivy Bridge|i[357]-[234]\d{3})",
+        re.I,
+    )
+    if shutil.which("lspci"):
+        try:
+            out = subprocess.check_output(["lspci"], text=True, stderr=subprocess.DEVNULL)
+            if legacy_re.search(out):
+                return "low"
+            return "high"
+        except Exception:
+            pass
+    cpuinfo = Path("/proc/cpuinfo")
+    if cpuinfo.is_file():
+        try:
+            if legacy_re.search(cpuinfo.read_text(encoding="utf-8", errors="ignore")):
+                return "low"
+        except Exception:
+            pass
+    else:
+        print("[WARN] detect-and-adapt: lspci unavailable; defaulting gpu_tier to 'high' (install pciutils or pass --gpu-tier low).", file=sys.stderr)
     return "high"
 
 
@@ -485,7 +511,16 @@ def replace_widget_scale(text: str, widget_id: str, new_scale: float) -> str:
                             item_end = j
                             break
                     j_depth, j_ml = _scan_line_state(lines[j], j_depth, j_ml)
-                matched_id = any(id_re.match(lines[k]) for k in range(i + 1, item_end))
+                # Only match `id = "..."` in the top body of [[desktop.widgets.items]] before any sub-table
+                top_end = item_end
+                t_depth = 0
+                t_ml: str | None = None
+                for k in range(i + 1, item_end):
+                    if t_depth == 0 and t_ml is None and _parse_table_header(lines[k]) is not None:
+                        top_end = k
+                        break
+                    t_depth, t_ml = _scan_line_state(lines[k], t_depth, t_ml)
+                matched_id = any(id_re.match(lines[k]) for k in range(i + 1, top_end))
                 if matched_id:
                     place_start = None
                     place_end = item_end
@@ -538,7 +573,8 @@ def main():
     primary = outputs[0]
     logical_w = primary.get("logical_width", primary["width"])
     logical_h = primary.get("logical_height", primary["height"])
-    profile_name = pick_profile(logical_h) if args.profile == "auto" else args.profile
+    panel_short_edge = min(primary["width"], primary["height"])
+    profile_name = pick_profile(panel_short_edge) if args.profile == "auto" else args.profile
     gpu_tier = detect_gpu_tier() if args.gpu_tier == "auto" else args.gpu_tier
     p = PROFILES[profile_name]
     dock_pins = detect_dock_apps(target_home)
