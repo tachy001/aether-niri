@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Save an image from the Wayland clipboard to a local file and copy its file:// URI."""
+"""Save files, images, or text from the Wayland clipboard to local files and copy file:// URIs."""
 
 import argparse
 import datetime as dt
@@ -9,14 +9,23 @@ import sys
 import urllib.parse
 from pathlib import Path
 
-MIME_PRIORITY = (
+IMAGE_MIME_PRIORITY = (
     ("image/png", ".png"),
     ("image/webp", ".webp"),
     ("image/jpeg", ".jpg"),
     ("image/gif", ".gif"),
     ("image/bmp", ".bmp"),
 )
-DEFAULT_DIR = Path.home() / "Pictures" / "Clipboard"
+FILE_MIME_PRIORITY = (
+    "x-special/gnome-copied-files",
+    "text/uri-list",
+)
+TEXT_MIME_PRIORITY = (
+    "text/plain;charset=utf-8",
+    "text/plain",
+)
+DEFAULT_IMAGE_DIR = Path.home() / "Pictures" / "Clipboard"
+DEFAULT_FILE_DIR = Path.home() / "Downloads" / "Clipboard"
 
 
 def notify(title: str, body: str, urgency: str = "normal") -> None:
@@ -29,7 +38,7 @@ def notify(title: str, body: str, urgency: str = "normal") -> None:
         )
 
 
-def pick_clipboard_image_mime() -> tuple[str, str] | None:
+def list_clipboard_types() -> set[str]:
     res = subprocess.run(
         ["wl-paste", "--list-types"],
         check=False,
@@ -37,26 +46,71 @@ def pick_clipboard_image_mime() -> tuple[str, str] | None:
         text=True,
     )
     if res.returncode != 0:
+        return set()
+    return {ln.strip() for ln in res.stdout.splitlines() if ln.strip()}
+
+
+def read_clipboard(mime: str) -> bytes | None:
+    res = subprocess.run(
+        ["wl-paste", "--no-newline", "--type", mime],
+        check=False,
+        capture_output=True,
+    )
+    if res.returncode != 0 or not res.stdout:
         return None
-    available = {ln.strip() for ln in res.stdout.splitlines() if ln.strip()}
-    for mime, ext in MIME_PRIORITY:
-        if mime in available:
-            return mime, ext
-    return None
+    return res.stdout
 
 
-def unique_target_path(target_dir: Path, ext: str) -> Path:
-    stamp = dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    cand = target_dir / f"clip_{stamp}{ext}"
+def parse_file_uris(raw_text: str) -> list[Path]:
+    paths: list[Path] = []
+    for line in raw_text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or s in ("copy", "cut"):
+            continue
+        if s.startswith("file://"):
+            parsed = urllib.parse.urlparse(s)
+            p = Path(urllib.parse.unquote(parsed.path))
+        elif s.startswith("/"):
+            p = Path(s)
+        else:
+            continue
+        if p.exists():
+            paths.append(p)
+    return paths
+
+
+def parse_all_lines_as_paths(raw_text: str) -> list[Path]:
+    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+    if not lines:
+        return []
+    paths: list[Path] = []
+    for s in lines:
+        if s.startswith("file://"):
+            parsed = urllib.parse.urlparse(s)
+            p = Path(urllib.parse.unquote(parsed.path))
+        elif s.startswith("/"):
+            p = Path(s)
+        else:
+            return []
+        if not p.exists():
+            return []
+        paths.append(p)
+    return paths
+
+
+def unique_path(target_dir: Path, stem: str, suffix: str) -> Path:
+    cand = target_dir / f"{stem}{suffix}"
     idx = 1
     while cand.exists():
-        cand = target_dir / f"clip_{stamp}_{idx}{ext}"
+        cand = target_dir / f"{stem}_{idx}{suffix}"
         idx += 1
     return cand
 
 
-def set_clipboard_uri(file_path: Path) -> None:
-    uri = "file://" + urllib.parse.quote(str(file_path.resolve())) + "\r\n"
+def set_clipboard_uris(paths: list[Path]) -> None:
+    payload = "".join(
+        "file://" + urllib.parse.quote(str(p.resolve())) + "\r\n" for p in paths
+    )
     proc = subprocess.Popen(
         ["wl-copy", "--type", "text/uri-list"],
         stdin=subprocess.PIPE,
@@ -65,20 +119,50 @@ def set_clipboard_uri(file_path: Path) -> None:
         start_new_session=True,
     )
     if proc.stdin is not None:
-        proc.stdin.write(uri.encode("utf-8"))
+        proc.stdin.write(payload.encode("utf-8"))
         proc.stdin.close()
+
+
+def save_files(src_paths: list[Path], target_dir: Path, publish_uri: bool) -> int:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    for src in src_paths:
+        src_resolved = src.resolve()
+        if src_resolved.parent == target_dir:
+            saved.append(src_resolved)
+            continue
+        if src_resolved.is_dir():
+            dst = unique_path(target_dir, src_resolved.name, "")
+            shutil.copytree(src_resolved, dst)
+        else:
+            dst = unique_path(target_dir, src_resolved.stem, src_resolved.suffix)
+            shutil.copy2(src_resolved, dst)
+        saved.append(dst)
+
+    if publish_uri and saved:
+        set_clipboard_uris(saved)
+    names = "、".join(p.name for p in saved[:3])
+    if len(saved) > 3:
+        names += f" 等 {len(saved)} 项"
+    if publish_uri:
+        notify("剪贴板文件已保存", f"{names}\n已转为文件引用，可直接 Ctrl+V 粘贴到文件管理器")
+    else:
+        notify("剪贴板文件已保存", f"{names}\n→ {target_dir}")
+    for p in saved:
+        print(p)
+    return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="将 Wayland 剪贴板中的图片保存为本地文件，并转换为 file:// URI 以便在文件管理器 Ctrl+V 粘贴"
+        description="将 Wayland 剪贴板中的文件、图片或文本保存到本地，并转换为 file:// URI 以便在文件管理器 Ctrl+V 粘贴"
     )
     parser.add_argument(
         "target_dir",
         nargs="?",
         type=Path,
-        default=DEFAULT_DIR,
-        help=f"保存目录（默认 {DEFAULT_DIR}）",
+        default=None,
+        help="保存目录（默认：图片 ~/Pictures/Clipboard，文件/文本 ~/Downloads/Clipboard）",
     )
     parser.add_argument(
         "--no-uri",
@@ -87,39 +171,68 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    found = pick_clipboard_image_mime()
-    if found is None:
-        msg = "剪贴板中没有图片"
-        notify("剪贴板图片", msg, urgency="low")
-        print(msg, file=sys.stderr)
-        return 1
+    types = list_clipboard_types()
+    publish_uri = not args.no_uri
 
-    mime, ext = found
-    target_dir = args.target_dir.expanduser().resolve()
-    target_dir.mkdir(parents=True, exist_ok=True)
+    # 1. File URIs (x-special/gnome-copied-files / text/uri-list)
+    for mime in FILE_MIME_PRIORITY:
+        if mime in types:
+            raw = read_clipboard(mime)
+            if raw:
+                src_paths = parse_file_uris(raw.decode("utf-8", errors="replace"))
+                if src_paths:
+                    dst_dir = (args.target_dir or DEFAULT_FILE_DIR).expanduser().resolve()
+                    return save_files(src_paths, dst_dir, publish_uri)
 
-    data_res = subprocess.run(
-        ["wl-paste", "--no-newline", "--type", mime],
-        check=False,
-        capture_output=True,
-    )
-    if data_res.returncode != 0 or not data_res.stdout:
-        msg = f"读取剪贴板图片失败 ({mime})"
-        notify("剪贴板图片", msg, urgency="critical")
-        print(msg, file=sys.stderr)
-        return 1
+    # 2. Images
+    for mime, ext in IMAGE_MIME_PRIORITY:
+        if mime in types:
+            raw = read_clipboard(mime)
+            if not raw:
+                msg = f"读取剪贴板图片失败 ({mime})"
+                notify("剪贴板图片", msg, urgency="critical")
+                print(msg, file=sys.stderr)
+                return 1
+            dst_dir = (args.target_dir or DEFAULT_IMAGE_DIR).expanduser().resolve()
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            stamp = dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            out_path = unique_path(dst_dir, f"clip_{stamp}", ext)
+            out_path.write_bytes(raw)
+            if publish_uri:
+                set_clipboard_uris([out_path])
+                notify("剪贴板图片已保存", f"{out_path.name}\n已转为文件引用，可直接 Ctrl+V 粘贴到文件管理器")
+            else:
+                notify("剪贴板图片已保存", str(out_path))
+            print(out_path)
+            return 0
 
-    out_path = unique_target_path(target_dir, ext)
-    out_path.write_bytes(data_res.stdout)
+    # 3. Plain text (either local file path(s) or text snippet)
+    for mime in TEXT_MIME_PRIORITY:
+        if mime in types:
+            raw = read_clipboard(mime)
+            if raw:
+                text = raw.decode("utf-8", errors="replace")
+                path_list = parse_all_lines_as_paths(text)
+                if path_list:
+                    dst_dir = (args.target_dir or DEFAULT_FILE_DIR).expanduser().resolve()
+                    return save_files(path_list, dst_dir, publish_uri)
+                dst_dir = (args.target_dir or DEFAULT_FILE_DIR).expanduser().resolve()
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                stamp = dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+                out_path = unique_path(dst_dir, f"clip_{stamp}", ".txt")
+                out_path.write_text(text, encoding="utf-8")
+                if publish_uri:
+                    set_clipboard_uris([out_path])
+                    notify("剪贴板文本已存为文件", f"{out_path.name}\n已转为文件引用，可直接 Ctrl+V 粘贴到文件管理器")
+                else:
+                    notify("剪贴板文本已存为文件", str(out_path))
+                print(out_path)
+                return 0
 
-    if not args.no_uri:
-        set_clipboard_uri(out_path)
-        notify("剪贴板图片已保存", f"{out_path.name}\n已转为文件引用，可直接 Ctrl+V 粘贴到文件管理器")
-    else:
-        notify("剪贴板图片已保存", str(out_path))
-
-    print(out_path)
-    return 0
+    msg = "剪贴板中没有可保存的图片、文件或文本"
+    notify("剪贴板", msg, urgency="low")
+    print(msg, file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

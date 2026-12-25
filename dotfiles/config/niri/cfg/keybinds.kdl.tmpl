@@ -21,7 +21,7 @@ binds {
     Mod+Alt+D hotkey-overlay-title="悬浮暂存架" { spawn "mandara" "msg" "stash" "new"; }
     Mod+Shift+C hotkey-overlay-title="屏幕取色" { spawn "mandara" "msg" "color-picker" "pick"; }
     Mod+Ctrl+Shift+S hotkey-overlay-title="点选窗口截图" { spawn "mandara" "msg" "screenshot" "pick-window"; }
-    Mod+Alt+V hotkey-overlay-title="剪贴板图片存为文件" { spawn "__HOME__/.local/bin/paste-clipboard-image"; }
+    Mod+Alt+V hotkey-overlay-title="剪贴板内容存为文件" { spawn "__HOME__/.local/bin/paste-clipboard-image"; }
     Mod+Alt+S hotkey-overlay-title="滚动长截图" { spawn-sh "command -v wl-longshot-menu >/dev/null 2>&1 && WL_LONGSHOT_BIN=\"__HOME__/.local/bin/wl-longshot-accent\" WL_LONGSHOT_MENU='fuzzel -d --anchor top --y-margin 64 --lines 4 --width 24' exec wl-longshot-menu"; }
 
     Mod+F3 hotkey-overlay-title="开始/停止录屏" { spawn "mandara" "msg" "record" "toggle"; }

@@ -861,6 +861,72 @@ class TestStaticAndConfigFixes(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, f"niri validate failed:\n{res.stdout}\n{res.stderr}")
 
+    def test_paste_clipboard_handles_files_images_and_text(self):
+        script = REPO_ROOT / "dotfiles/local-bin/paste-clipboard-image"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src_dir = root / "src"
+            dst_dir = root / "dst"
+            fake_bin = root / "bin"
+            src_dir.mkdir()
+            fake_bin.mkdir()
+            sample = src_dir / "sample.txt"
+            sample.write_text("hello world\n", encoding="utf-8")
+
+            copied_file = root / "wl_copy_out.txt"
+            wl_copy = fake_bin / "wl-copy"
+            wl_copy.write_text(
+                f"#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\n"
+                f"Path({str(copied_file)!r}).write_bytes(sys.stdin.buffer.read())\n",
+                encoding="utf-8",
+            )
+            wl_copy.chmod(0o755)
+
+            env_base = os.environ.copy()
+            env_base["PATH"] = f"{fake_bin}:{env_base.get('PATH', '')}"
+
+            def set_fake_wl_paste(mime_map: dict[str, bytes]):
+                wl_paste = fake_bin / "wl-paste"
+                code = (
+                    "#!/usr/bin/env python3\nimport sys\n"
+                    f"data = {mime_map!r}\n"
+                    "if '--list-types' in sys.argv:\n"
+                    "    print('\\n'.join(data.keys()))\n"
+                    "else:\n"
+                    "    t = sys.argv[sys.argv.index('--type') + 1]\n"
+                    "    sys.stdout.buffer.write(data[t])\n"
+                )
+                wl_paste.write_text(code, encoding="utf-8")
+                wl_paste.chmod(0o755)
+
+            # 1. File URI via x-special/gnome-copied-files
+            set_fake_wl_paste({
+                "x-special/gnome-copied-files": f"copy\nfile://{sample}".encode("utf-8")
+            })
+            r1 = subprocess.run(["python3", str(script), str(dst_dir / "t1")], env=env_base, capture_output=True, text=True)
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertTrue((dst_dir / "t1" / "sample.txt").is_file())
+            for _ in range(40):
+                if copied_file.exists():
+                    break
+                time.sleep(0.05)
+            self.assertIn("file://", copied_file.read_text(encoding="utf-8"))
+
+            # 2. Image via image/png
+            png_bytes = b"\x89PNG\r\n\x1a\nfake"
+            set_fake_wl_paste({"image/png": png_bytes})
+            r2 = subprocess.run(["python3", str(script), str(dst_dir / "t2")], env=env_base, capture_output=True, text=True)
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            saved_pngs = list((dst_dir / "t2").glob("*.png"))
+            self.assertEqual(len(saved_pngs), 1)
+            self.assertEqual(saved_pngs[0].read_bytes(), png_bytes)
+
+            # 3. Plain text containing an existing file path
+            set_fake_wl_paste({"text/plain": str(sample).encode("utf-8")})
+            r3 = subprocess.run(["python3", str(script), str(dst_dir / "t3")], env=env_base, capture_output=True, text=True)
+            self.assertEqual(r3.returncode, 0, r3.stderr)
+            self.assertTrue((dst_dir / "t3" / "sample.txt").is_file())
+
     def test_mimeapps_scoped_to_skwir_only(self):
         mime = (REPO_ROOT / "dotfiles/config/mimeapps.list").read_text(encoding="utf-8")
         self.assertNotIn("[Added Associations]", mime)

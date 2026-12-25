@@ -6,6 +6,7 @@ if status is-interactive
     abbr -a bwall batch-download-wallpapers
     abbr -a owall organize-wallpapers
     abbr -a pimg 'paste-clipboard-image .'
+    abbr -a pclip 'paste-clipboard-image .'
     function 滚
         sysup $argv
     end
