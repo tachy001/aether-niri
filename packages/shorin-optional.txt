@@ -1,0 +1,17 @@
+# 可选增强包（来自 [shorin-arch] / [archlinuxcn] / AUR，通过 ./install.sh --with-shorin-extras 安装）
+niri-sidebar-git
+nirius
+niri-display-settings-git
+wl-longshot-git
+ddcutil-service
+shorin-contrib-git
+shorin-proton-wrapper-git
+rime-wanxiang-gram-zh-hans
+rime-llm-translator-git
+litemiyu-bin
+timg
+downgrade
+fcitx5-shorin-patched-git
+rime-ice-git
+rime-wubi
+linuxqq-wayland-fix-git

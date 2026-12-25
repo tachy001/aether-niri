@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 从 Alcy API 下载随机二次元壁纸，转为 PNG 并通过 Mandara IPC 应用
+API_URL="https://t.alcy.cc/pc/"
+SAVE_DIR="$HOME/Pictures/Wallpapers/api-random-download"
+KEEP_COUNT=40
+ENABLE_CLEANUP=true
+SILENT_MODE=false
+
+usage() {
+    echo "用法: $(basename "$0") [-k] [-s] [-h]"
+    echo "  -k  保留模式：不清理旧壁纸"
+    echo "  -s  静默模式：不发送 notify-send 通知"
+    echo "  -h  帮助信息"
+    exit 0
+}
+
+while getopts "ksh" opt; do
+    case $opt in
+        k) ENABLE_CLEANUP=false ;;
+        s) SILENT_MODE=true ;;
+        h) usage ;;
+        *) usage ;;
+    esac
+done
+
+send_notify() {
+    if [ "$SILENT_MODE" = false ] && command -v notify-send >/dev/null 2>&1; then
+        notify-send "$1" "$2" ${3:-} || true
+    fi
+}
+
+mkdir -p "$SAVE_DIR"
+TIMESTAMP=$(date +%s)
+RAW_PATH="${SAVE_DIR}/wall_${TIMESTAMP}_raw.tmp"
+FINAL_PATH="${SAVE_DIR}/wall_${TIMESTAMP}.png"
+
+if [ "$SILENT_MODE" = false ] && command -v notify-send >/dev/null 2>&1; then
+    (
+        sleep 8
+        while true; do
+            notify-send "Wallpaper" "正在下载随机壁纸..." --expire-time=5000 --icon=drive-harddisk --replace-id=999 || true
+            sleep 8
+        done
+    ) &
+    NOTIFY_PID=$!
+else
+    NOTIFY_PID=""
+fi
+
+send_notify "Wallpaper" "正在从 Alcy 下载随机壁纸..." "--expire-time=5000"
+
+USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+if ! curl -L -s -A "$USER_AGENT" --connect-timeout 10 -m 120 -o "$RAW_PATH" "$API_URL"; then
+    [ -n "${NOTIFY_PID:-}" ] && kill "$NOTIFY_PID" 2>/dev/null || true
+    send_notify "Wallpaper Error" "下载失败（网络或接口错误）"
+    exit 1
+fi
+
+[ -n "${NOTIFY_PID:-}" ] && kill "$NOTIFY_PID" 2>/dev/null || true
+
+if [ ! -f "$RAW_PATH" ] || [ "$(wc -c < "$RAW_PATH")" -lt 20480 ]; then
+    send_notify "Wallpaper Error" "下载失败（文件过小或无效）"
+    rm -f "$RAW_PATH"
+    exit 1
+fi
+
+FILE_TYPE=$(file --mime-type -b "$RAW_PATH" || echo "unknown")
+if [[ "$FILE_TYPE" != image/* ]]; then
+    send_notify "Wallpaper Error" "下载内容不是图片 ($FILE_TYPE)"
+    rm -f "$RAW_PATH"
+    exit 1
+fi
+
+if command -v magick >/dev/null 2>&1; then
+    IMG_TOOL="magick"
+elif command -v convert >/dev/null 2>&1; then
+    IMG_TOOL="convert"
+else
+    send_notify "Wallpaper Error" "未找到 ImageMagick"
+    rm -f "$RAW_PATH"
+    exit 1
+fi
+
+if ! $IMG_TOOL "$RAW_PATH" "$FINAL_PATH"; then
+    send_notify "Wallpaper Error" "PNG 格式转换失败"
+    rm -f "$RAW_PATH" "$FINAL_PATH"
+    exit 1
+fi
+rm -f "$RAW_PATH"
+
+mandara msg wallpaper set "$FINAL_PATH"
+
+if [ "$ENABLE_CLEANUP" = true ]; then
+    DELETE_START=$((KEEP_COUNT + 1))
+    (cd "$SAVE_DIR" && ls -t | tail -n +"$DELETE_START" | xargs -I {} rm -- {} 2>/dev/null || true) &
+fi
+
+send_notify "Wallpaper Updated" "随机壁纸已应用！"

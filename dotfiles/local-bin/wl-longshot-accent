@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+ACCENT=$(grep -m1 -oE '@define-color[[:space:]]+accent_color[[:space:]]+#[0-9a-fA-F]{6}' "$HOME/.config/gtk-4.0/mandara-colors.css" 2>/dev/null | grep -oE '#[0-9a-fA-F]{6}' || true)
+if [[ -n "$ACCENT" ]]; then
+    exec /usr/bin/wl-longshot --border-color "$ACCENT" "$@"
+fi
+exec /usr/bin/wl-longshot "$@"

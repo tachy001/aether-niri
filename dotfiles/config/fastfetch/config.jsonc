@@ -1,129 +1,147 @@
 {
   "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json",
   "logo": {
-    "width": 25,
+    "width": 24,
     "color": {
-      "1": "bright_blue",
-      "2": "bright_cyan"
+      "1": "#dda6b7",
+      "2": "#d6a3cb"
     },
     "padding": {
       "top": 1,
       "left": 2,
-      "right": 2
+      "right": 3
     }
   },
   "display": {
-    "separator": " ",
+    "separator": " › ",
     "color": {
-      "title": "bright_blue",
-      "output": "default",
-      "keys": "bright_blue"
+      "title": "#dda6b7",
+      "keys": "#dda6b7",
+      "separator": "#a6b2c6",
+      "output": "default"
+    },
+    "bar": {
+      "char": {
+        "elapsed": "━",
+        "total": "─"
+      },
+      "width": 10,
+      "border": null
     },
     "percent": {
+      "type": 3,
       "color": {
-        "green": "bright_green",
-        "yellow": "bright_yellow",
-        "red": "bright_red"
+        "green": "#a6e3a1",
+        "yellow": "#f9e2af",
+        "red": "#f38ba8"
       }
     }
   },
   "modules": [
     "break",
     {
+      "type": "title",
+      "format": "{#1}{user-name}{#0}@{#1}{host-name}",
+      "color": {
+        "user": "#dda6b7",
+        "host": "#d6a3cb"
+      }
+    },
+    {
+      "type": "custom",
+      "format": "━━━━━━━━━━━━━━━━━━━━━━",
+      "outputColor": "#dda6b7"
+    },
+    {
       "type": "os",
-      "key": "OS",
-      "keyColor": "bright_blue"
+      "key": "󰣇  OS    ",
+      "keyColor": "#dda6b7"
     },
     {
       "type": "kernel",
-      "key": " ├   KER ",
-      "keyColor": "bright_blue"
+      "key": "  Kernel",
+      "keyColor": "#dda6b7"
     },
     {
       "type": "packages",
-      "key": " ├   PAK ",
+      "key": "  Pkgs  ",
       "format": "{all}",
-      "keyColor": "bright_blue"
+      "keyColor": "#dda6b7"
     },
     {
-      "type": "command",
-      "key": " ├   AGE ",
-      "text": "birth_install=$(stat -c %W / 2>/dev/null || true); if [ -z \"$birth_install\" ] || [ \"$birth_install\" = \"-\" ] || [ \"$birth_install\" = \"0\" ]; then birth_install=$(stat -c %Y /etc/machine-id 2>/dev/null || true); fi; if [ -n \"$birth_install\" ] && [ \"$birth_install\" -gt 0 ] 2>/dev/null; then current=$(date +%s); echo $(( (current - birth_install) / 86400 )) days; else echo unknown; fi",
-      "keyColor": "bright_blue"
+      "type": "uptime",
+      "key": "󰅐  Uptime",
+      "keyColor": "#dda6b7"
     },
-    {
-      "type": "title",
-      "key": " └   USR ",
-      "keyColor": "bright_blue"
-    },
-    "break",
     "break",
     {
       "type": "wm",
-      "key": "WM",
-      "keyColor": "bright_cyan"
-    },
-    {
-      "type": "de",
-      "key": " ├ 󱈹  DES ",
-      "keyColor": "bright_cyan"
+      "key": "  WM    ",
+      "keyColor": "#d6a3cb"
     },
     {
       "type": "shell",
-      "key": " ├   SHE ",
-      "keyColor": "bright_cyan"
+      "key": "  Shell ",
+      "keyColor": "#d6a3cb"
     },
     {
       "type": "terminal",
-      "key": " ├   TER ",
-      "keyColor": "bright_cyan"
+      "key": "  Term  ",
+      "keyColor": "#d6a3cb"
     },
     {
       "type": "terminalfont",
-      "key": " └   TFO ",
-      "keyColor": "bright_cyan"
+      "key": "  Font  ",
+      "keyColor": "#d6a3cb"
     },
-    "break",
     "break",
     {
       "type": "host",
-      "key": "PC ",
-      "keyColor": "bright_magenta"
+      "key": "󰌢  Host  ",
+      "format": "{name}",
+      "keyColor": "#e0c9ae"
     },
     {
       "type": "cpu",
-      "key": " ├   CPU ",
-      "keyColor": "bright_magenta"
-    },
-    {
-      "type": "memory",
-      "key": " ├   MEM ",
-      "keyColor": "bright_magenta"
-    },
-    {
-      "type": "swap",
-      "key": " ├   SWP ",
-      "keyColor": "bright_magenta"
+      "key": "  CPU   ",
+      "format": "{name} ({cores-logical}T)",
+      "keyColor": "#e0c9ae"
     },
     {
       "type": "gpu",
-      "key": " ├ 󰢮  GPU ",
+      "key": "󰢮  GPU   ",
       "format": "{1} {2}",
-      "keyColor": "bright_magenta"
+      "keyColor": "#e0c9ae"
     },
     {
       "type": "display",
-      "key": " ├   MON ",
-      "format": "{name} {width}x{height}@{refresh-rate} ",
-      "keyColor": "bright_magenta"
+      "key": "  Screen",
+      "format": "{width}x{height} @ {refresh-rate}Hz",
+      "keyColor": "#e0c9ae"
+    },
+    {
+      "type": "memory",
+      "key": "  Memory",
+      "format": "{used} / {total}  {percentage-bar} {percentage}",
+      "keyColor": "#e0c9ae"
     },
     {
       "type": "disk",
-      "key": " └ 󰋊  DIS ",
-      "keyColor": "bright_magenta"
+      "key": "󰋊  Disk  ",
+      "format": "{size-used} / {size-total}  {size-percentage-bar} {size-percentage}",
+      "keyColor": "#e0c9ae"
+    },
+    {
+      "type": "battery",
+      "key": "󰁹  Batt  ",
+      "format": "{capacity-bar} {capacity} ({status})",
+      "keyColor": "#e0c9ae"
     },
     "break",
-    "break",
-    "colors"
+    {
+      "type": "colors",
+      "symbol": "circle"
+    },
+    "break"
   ]
 }

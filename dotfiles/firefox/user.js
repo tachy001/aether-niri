@@ -20,3 +20,6 @@ user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.addons", fa
 user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", false);
 user_pref("browser.newtabpage.activity-stream.section.highlights.includePocket", false);
 user_pref("browser.toolbars.bookmarks.visibility", "never");
+
+// Locale
+user_pref("intl.locale.requested", "zh-CN");

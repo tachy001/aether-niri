@@ -59,7 +59,7 @@ PYREP
 # 1. Niri config.kdl.tmpl & cfg/*.kdl
 safe_sed "$DOTS/config/niri/config.kdl.tmpl" "$HOST_HOME/.config/niri/config.kdl"
 
-for kdl in animation autostart blur custom__custom__ env input layout rules; do
+for kdl in animation autostart blur custom__custom__ env input layout rules supertab; do
     if [ -f "$HOST_HOME/.config/niri/cfg/${kdl}.kdl" ]; then
         safe_sed "$DOTS/config/niri/cfg/${kdl}.kdl" "$HOST_HOME/.config/niri/cfg/${kdl}.kdl"
     fi
@@ -179,6 +179,23 @@ sync_optional_file "$HOST_HOME/.config/kitty/kitty.conf" "$DOTS/config/kitty/kit
 sync_optional_file "$HOST_HOME/.config/kitty/themes/mandara-dark.conf" "$DOTS/config/kitty/themes/mandara-dark.conf"
 sync_optional_file "$HOST_HOME/.config/starship.toml" "$DOTS/config/starship.toml"
 sync_optional_file "$HOST_HOME/.config/fastfetch/config.jsonc" "$DOTS/config/fastfetch/config.jsonc"
+sync_optional_file "$HOST_HOME/.config/fuzzel/fuzzel.ini" "$DOTS/config/fuzzel/fuzzel.ini"
+sync_optional_file "$HOST_HOME/.config/niri-sidebar/config.toml" "$DOTS/config/niri-sidebar/config.toml"
+sync_optional_file "$HOST_HOME/.config/mpv/config" "$DOTS/config/mpv/config"
+sync_optional_file "$HOST_HOME/.config/qq-flags.conf" "$DOTS/config/qq-flags.conf"
+sync_optional_file "$HOST_HOME/.config/xdg-terminals.list" "$DOTS/config/xdg-terminals.list"
+sync_optional_file "$HOST_HOME/.config/fcitx5/profile" "$DOTS/config/fcitx5/profile"
+sync_optional_file "$HOST_HOME/.config/fcitx5/config" "$DOTS/config/fcitx5/config"
+sync_optional_file "$HOST_HOME/.config/fcitx5/conf/classicui.conf" "$DOTS/config/fcitx5/conf/classicui.conf"
+sync_optional_file "$HOST_HOME/.config/fcitx5/conf/punctuation.conf" "$DOTS/config/fcitx5/conf/punctuation.conf"
+sync_optional_file "$HOST_HOME/.config/fcitx5/conf/chttrans.conf" "$DOTS/config/fcitx5/conf/chttrans.conf"
+sync_optional_file "$HOST_HOME/.local/share/fcitx5/rime/default.custom.yaml" "$DOTS/local-share/fcitx5/rime/default.custom.yaml"
+sync_optional_file "$HOST_HOME/.config/fish/conf.d/shorin-extras.fish" "$DOTS/config/fish/conf.d/shorin-extras.fish"
+sync_optional_file "$HOST_HOME/.config/fish/functions/f.fish" "$DOTS/config/fish/functions/f.fish"
+sync_optional_file "$HOST_HOME/.config/fish/functions/fwatch.fish" "$DOTS/config/fish/functions/fwatch.fish"
+sync_optional_file "$HOST_HOME/.config/fish/functions/apt.fish" "$DOTS/config/fish/functions/apt.fish"
+sync_optional_file "$HOST_HOME/.vimrc" "$DOTS/home/.vimrc"
+sync_optional_file "$HOST_HOME/.gtkrc-2.0" "$DOTS/home/.gtkrc-2.0"
 sync_optional_file "$HOST_HOME/.config/yazi/theme.toml" "$DOTS/config/yazi/theme.toml"
 sync_optional_file "$HOST_HOME/.config/btop/btop.conf" "$DOTS/config/btop/btop.conf"
 sync_optional_file "$HOST_HOME/.config/btop/themes/mandara-dark.theme" "$DOTS/config/btop/themes/mandara-dark.theme"
@@ -217,9 +234,17 @@ if out.options("Default Applications"):
 PYMIME
 fi
 
-if [ -f "$HOST_HOME/.local/bin/dark-fm" ]; then
-    cp -f "$HOST_HOME/.local/bin/dark-fm" "$DOTS/local-bin/dark-fm"
-    chmod +x "$DOTS/local-bin/dark-fm"
+for lb in dark-fm random-anime-wallpaper-mandara batch-download-wallpapers wl-longshot-accent; do
+    if [ -f "$HOST_HOME/.local/bin/$lb" ]; then
+        cp -f "$HOST_HOME/.local/bin/$lb" "$DOTS/local-bin/$lb"
+        chmod +x "$DOTS/local-bin/$lb"
+    fi
+done
+if [ -f "$HOST_HOME/.local/share/applications/wl-longshot.desktop" ]; then
+    safe_sed "$DOTS/local-share/applications/wl-longshot.desktop.tmpl" "$HOST_HOME/.local/share/applications/wl-longshot.desktop"
+fi
+if [ -f /etc/firefox/policies/policies.json ]; then
+    cp -f /etc/firefox/policies/policies.json "$DOTS/firefox/policies.json"
 fi
 
 # 5. Clean modular Fish snippet (no personal aliases or host-specific commands)

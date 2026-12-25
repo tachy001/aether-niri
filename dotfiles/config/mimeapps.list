@@ -91,3 +91,17 @@ font/ttf=org.skwir.skwir.view.desktop
 font/otf=org.skwir.skwir.view.desktop
 font/woff=org.skwir.skwir.view.desktop
 font/woff2=org.skwir.skwir.view.desktop
+
+# Archives
+application/zip=org.skwir.skwir.view.desktop
+application/x-7z-compressed=org.skwir.skwir.view.desktop
+application/vnd.rar=org.skwir.skwir.view.desktop
+application/x-rar=org.skwir.skwir.view.desktop
+application/x-tar=org.skwir.skwir.view.desktop
+application/gzip=org.skwir.skwir.view.desktop
+application/x-gzip=org.skwir.skwir.view.desktop
+application/x-xz=org.skwir.skwir.view.desktop
+application/zstd=org.skwir.skwir.view.desktop
+application/x-zstd=org.skwir.skwir.view.desktop
+application/x-bzip2=org.skwir.skwir.view.desktop
+application/x-compressed-tar=org.skwir.skwir.view.desktop

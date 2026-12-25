@@ -1,0 +1,29 @@
+# niri-sidebar configuration (tuned for eDP-1 1504x1002 logical + Mandara top bar & bottom dock)
+
+[geometry]
+# Width of the sidebar in pixels
+width = 420
+# Height of the sidebar windows (3 * 276 + 2 * 12 = 852, fits in 1002 - 60 - 80 = 862)
+height = 276
+# Gap between windows in the stack
+gap = 12
+
+[margins]
+# Space from the top of the screen (Mandara bar height 40 + edge gap 10 + buffer)
+top = 60
+# Space from the right edge of the screen
+right = 14
+# Space from the left edge of the screen
+left = 14
+# Space from the bottom of the screen (Mandara dock clearance)
+bottom = 80
+
+[interaction]
+# Where to put the sidebar: "left", "right", "top" or "bottom"
+position = "right"
+# Width of windows when sidebar is hidden in pixels
+peek = 16
+# Width of window when sidebar is hidden but window is focused in pixels
+focus_peek = 64
+# Whether the sidebar should follow if you switch workspaces
+sticky = false

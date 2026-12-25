@@ -40,6 +40,11 @@ PROFILES = {
         "panel_scale": 0.90,
         "kitty_font": 9.25,
         "gtk_font_pt": 10,
+        "sidebar_w_px": 300,
+        "sidebar_h_px": 200,
+        "sidebar_gap": 8,
+        "sidebar_top": 44,
+        "sidebar_bottom": 56,
     },
     "fhd-1080p": {
         "bar_h": 34.0,
@@ -66,6 +71,11 @@ PROFILES = {
         "panel_scale": 1.0,
         "kitty_font": 11.0,
         "gtk_font_pt": 10,
+        "sidebar_w_px": 360,
+        "sidebar_h_px": 250,
+        "sidebar_gap": 10,
+        "sidebar_top": 52,
+        "sidebar_bottom": 68,
     },
     "qhd-1440p": {
         "bar_h": 40.0,
@@ -90,8 +100,13 @@ PROFILES = {
         "notif_scale": 1.14,
         "osd_scale": 1.14,
         "panel_scale": 1.12,
-        "kitty_font": 12.5,
+        "kitty_font": 10.25,
         "gtk_font_pt": 12,
+        "sidebar_w_px": 420,
+        "sidebar_h_px": 276,
+        "sidebar_gap": 12,
+        "sidebar_top": 60,
+        "sidebar_bottom": 80,
     },
     "uhd-4k": {
         "bar_h": 52.0,
@@ -118,6 +133,11 @@ PROFILES = {
         "panel_scale": 1.32,
         "kitty_font": 15.0,
         "gtk_font_pt": 14,
+        "sidebar_w_px": 540,
+        "sidebar_h_px": 380,
+        "sidebar_gap": 16,
+        "sidebar_top": 76,
+        "sidebar_bottom": 104,
     },
 }
 
@@ -151,6 +171,8 @@ DOCK_CANDIDATES = [
     "localsend",
     "lceda-pro",
     "com.obsproject.Studio",
+    "bazaar",
+    "antigravity-app",
     "org.mandara.studio",
 ]
 
@@ -682,7 +704,18 @@ def main():
         kt = re.sub(r"^font_size\s+[0-9.]+", f"font_size {p['kitty_font']}", kt, flags=re.MULTILINE)
         kitty_conf.write_text(kt, encoding="utf-8")
 
-    # 6. Update GTK 3/4 font size (including isolated dark-gtk-config)
+    # 6. Update niri-sidebar/config.toml (uniform side-stacking geometry)
+    sidebar_cfg = target_home / ".config/niri-sidebar/config.toml"
+    if sidebar_cfg.is_file():
+        st = sidebar_cfg.read_text(encoding="utf-8")
+        st = replace_toml_section_key(st, "geometry", "width", str(p["sidebar_w_px"]))
+        st = replace_toml_section_key(st, "geometry", "height", str(p["sidebar_h_px"]))
+        st = replace_toml_section_key(st, "geometry", "gap", str(p["sidebar_gap"]))
+        st = replace_toml_section_key(st, "margins", "top", str(p["sidebar_top"]))
+        st = replace_toml_section_key(st, "margins", "bottom", str(p["sidebar_bottom"]))
+        sidebar_cfg.write_text(st, encoding="utf-8")
+
+    # 7. Update GTK 3/4 font size (including isolated dark-gtk-config)
     for ini in (
         target_home / ".config/gtk-3.0/settings.ini",
         target_home / ".config/gtk-4.0/settings.ini",

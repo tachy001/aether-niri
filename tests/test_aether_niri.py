@@ -90,6 +90,10 @@ class TestDetectAndAdapt(unittest.TestCase):
                     kitty_conf.parent.mkdir(parents=True)
                     kitty_conf.write_text("font_size 10.0\n", encoding="utf-8")
 
+                    sidebar_cfg = home / ".config/niri-sidebar/config.toml"
+                    sidebar_cfg.parent.mkdir(parents=True)
+                    sidebar_cfg.write_text("[geometry]\nwidth = 400\nheight = 300\ngap = 10\n[margins]\ntop = 50\nbottom = 50\n", encoding="utf-8")
+
                     gtk3 = home / ".config/gtk-3.0/settings.ini"
                     gtk3.parent.mkdir(parents=True)
                     gtk3.write_text("[Settings]\ngtk-font-name=Inter Medium 10\n", encoding="utf-8")
@@ -137,6 +141,10 @@ class TestDetectAndAdapt(unittest.TestCase):
 
                     self.assertIn(f"gaps {prof['gaps']}", layout_kdl.read_text(encoding="utf-8"))
                     self.assertIn(f"font_size {prof['kitty_font']}", kitty_conf.read_text(encoding="utf-8"))
+                    sb_parsed = tomllib.loads(sidebar_cfg.read_text(encoding="utf-8"))
+                    self.assertEqual(sb_parsed["geometry"]["width"], prof["sidebar_w_px"])
+                    self.assertEqual(sb_parsed["geometry"]["height"], prof["sidebar_h_px"])
+                    self.assertEqual(sb_parsed["margins"]["bottom"], prof["sidebar_bottom"])
                     self.assertIn(f"gtk-font-name=Inter Medium {prof['gtk_font_pt']}", gtk3.read_text(encoding="utf-8"))
 
         elapsed = time.monotonic() - start_all
@@ -235,6 +243,7 @@ class TestBashScripts(unittest.TestCase):
             REPO_ROOT / "uninstall-rollback.sh",
             REPO_ROOT / "scripts/sync-from-host.sh",
             *sorted((REPO_ROOT / "dotfiles/config/niri/scripts").iterdir()),
+            *sorted((REPO_ROOT / "dotfiles/local-bin").iterdir()),
         ]
         for s in scripts:
             if not s.is_file():
@@ -352,6 +361,9 @@ esac
         with tempfile.TemporaryDirectory() as td:
             empty_bin = Path(td) / "bin"
             empty_bin.mkdir()
+            dirname_bin = shutil.which("dirname")
+            if dirname_bin:
+                (empty_bin / "dirname").symlink_to(dirname_bin)
             fake_home = Path(td) / "home"
             fake_home.mkdir()
             res = run_bash(
@@ -448,6 +460,16 @@ esac
             self.assertEqual(res2.returncode, 0, f"stdout:\n{res2.stdout}\nstderr:\n{res2.stderr}")
             self.assertEqual(custom_kdl.read_text(encoding="utf-8"), custom_sentinel)
 
+            # Verify new deployed files exist and are rolled back cleanly
+            self.assertTrue((home / ".vimrc").is_file())
+            self.assertTrue((home / ".gtkrc-2.0").is_file())
+            self.assertTrue((home / ".config/niri/cfg/supertab.kdl").is_file())
+            self.assertTrue((home / ".config/niri-sidebar/config.toml").is_file())
+            self.assertTrue((home / ".config/fcitx5/profile").is_file())
+            self.assertTrue((home / ".local/share/applications/wl-longshot.desktop").is_file())
+            self.assertTrue((home / ".local/bin/batch-download-wallpapers").is_file())
+            self.assertTrue((home / ".local/bin/random-anime-wallpaper-mandara").is_file())
+
             # Rollback to first backup
             res_rb = run_bash([BASH_BIN, rollback, first_backup], env=env)
             self.assertEqual(res_rb.returncode, 0, f"stdout:\n{res_rb.stdout}\nstderr:\n{res_rb.stderr}")
@@ -456,8 +478,15 @@ esac
             self.assertEqual(orig_kitty.read_text(encoding="utf-8"), "font_size 14.0\n")
             self.assertFalse((home / ".config/kitty/themes/mandara-dark.conf").exists())
             self.assertFalse((home / ".config/niri").exists())
+            self.assertFalse((home / ".config/niri-sidebar").exists())
+            self.assertFalse((home / ".config/fcitx5").exists())
+            self.assertFalse((home / ".vimrc").exists())
+            self.assertFalse((home / ".gtkrc-2.0").exists())
             self.assertFalse((home / ".config/mandara").exists())
             self.assertFalse((home / ".local/bin/dark-fm").exists())
+            self.assertFalse((home / ".local/bin/batch-download-wallpapers").exists())
+            self.assertFalse((home / ".local/bin/random-anime-wallpaper-mandara").exists())
+            self.assertFalse((home / ".local/share/applications/wl-longshot.desktop").exists())
             self.assertFalse((ff1 / "user.js").exists())
             self.assertFalse((ff2 / "user.js").exists())
             self.assertIn("x-scheme-handler/http=chromium.desktop", orig_mime.read_text(encoding="utf-8"))
@@ -513,6 +542,10 @@ esac
                 "toolkit.legacyUserProfileCustomizations.stylesheets",
                 (ff2 / "user.js").read_text(encoding="utf-8"),
             )
+            self.assertTrue((home / ".local/share/fcitx5/themes/Mandara/theme.conf").is_file())
+            self.assertTrue((home / ".config/fuzzel/fuzzel.ini").is_file())
+            ff_cfg = json.loads((home / ".config/fastfetch/config.jsonc").read_text(encoding="utf-8"))
+            self.assertEqual(ff_cfg["display"]["separator"], " › ")
 
     @unittest.skipUnless(BASH_BIN, "bash not available")
     def test_rollback_restores_exact_service_states(self):
@@ -593,7 +626,12 @@ esac
             pacman.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
             pacman.chmod(0o755)
             env = make_isolated_env(home, fake_bin, Path(td))
-            # Strip yay/paru if somehow installed on host
+            # Provide minimal non-yay/paru PATH so real host yay/paru cannot bypass precheck
+            for tool in ("grep", "xargs", "bash", "dirname", "mkdir", "cp", "rm", "date"):
+                found = shutil.which(tool)
+                if found and not (fake_bin / tool).exists():
+                    (fake_bin / tool).symlink_to(found)
+            env["PATH"] = to_bash_path(fake_bin)
             res = run_bash([BASH_BIN, inst, "-y"], env=env)
             self.assertNotEqual(res.returncode, 0)
             self.assertEqual(last_bp.read_text(encoding="utf-8"), "/previous/backup\n")
@@ -616,20 +654,32 @@ class TestStaticAndConfigFixes(unittest.TestCase):
             REPO_ROOT / "dotfiles/config/starship.toml",
             REPO_ROOT / "dotfiles/config/yazi/theme.toml",
             REPO_ROOT / "dotfiles/config/skwir/settings.toml",
+            REPO_ROOT / "dotfiles/config/niri-sidebar/config.toml",
             REPO_ROOT / "dotfiles/config/mandara/config.toml.tmpl",
         ):
             tomllib.loads(p.read_text(encoding="utf-8").replace("__HOME__", "/home/test"))
         json.loads((REPO_ROOT / "dotfiles/config/fastfetch/config.jsonc").read_text(encoding="utf-8"))
+        json.loads((REPO_ROOT / "dotfiles/firefox/policies.json").read_text(encoding="utf-8"))
         ET.fromstring((REPO_ROOT / "dotfiles/config/fontconfig/fonts.conf").read_text(encoding="utf-8"))
         for p in (
             REPO_ROOT / "dotfiles/config/gtk-3.0/settings.ini",
             REPO_ROOT / "dotfiles/config/gtk-4.0/settings.ini",
+            REPO_ROOT / "dotfiles/config/fuzzel/fuzzel.ini",
             REPO_ROOT / "dotfiles/config/xdg-desktop-portal/niri-portals.conf",
             REPO_ROOT / "dotfiles/config/mimeapps.list",
             REPO_ROOT / "dotfiles/config/cava/themes/mandara-dark",
+            REPO_ROOT / "dotfiles/config/fcitx5/profile",
+            REPO_ROOT / "dotfiles/config/fcitx5/config",
         ):
             cp = configparser.ConfigParser(interpolation=None)
             cp.read_string(p.read_text(encoding="utf-8"))
+        for p in (
+            REPO_ROOT / "dotfiles/config/fcitx5/conf/classicui.conf",
+            REPO_ROOT / "dotfiles/config/fcitx5/conf/punctuation.conf",
+            REPO_ROOT / "dotfiles/config/fcitx5/conf/chttrans.conf",
+        ):
+            cp = configparser.ConfigParser(interpolation=None)
+            cp.read_string("[DEFAULT]\n" + p.read_text(encoding="utf-8"))
 
     def test_config_kdl_include_order_and_no_duplicate_keybinds(self):
         cfg = (REPO_ROOT / "dotfiles/config/niri/config.kdl.tmpl").read_text(encoding="utf-8")
@@ -651,11 +701,30 @@ class TestStaticAndConfigFixes(unittest.TestCase):
 
     def test_keybinds_fixed_fcitx5_and_removed_missing_commands(self):
         kb = (REPO_ROOT / "dotfiles/config/niri/cfg/keybinds.kdl.tmpl").read_text(encoding="utf-8")
-        self.assertNotIn("quicksave", kb)
-        self.assertNotIn("quickload", kb)
+        self.assertIn("command -v quicksave", kb)
+        self.assertIn("command -v quickload", kb)
+        self.assertIn("command -v niri-sidebar", kb)
+        self.assertIn("command -v nirius", kb)
+        self.assertIn("wl-longshot-menu", kb)
         self.assertNotIn("pkill fcitx5 || fcitx5", kb)
         self.assertIn("for _ in 1 2 3 4 5", kb)
         self.assertIn("exec skwir", kb)
+
+    def test_no_host_secrets_or_hardcoded_paths(self):
+        forbidden = ("/home/tachy", "192.168.0.", "Ciallo", "114514", "Passphrase=")
+        hits = []
+        for p in sorted(REPO_ROOT.rglob("*")):
+            if not p.is_file() or ".git" in p.parts or "__pycache__" in p.parts:
+                continue
+            if p.name == "test_aether_niri.py":
+                continue
+            if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".oga"):
+                continue
+            text = p.read_text(encoding="utf-8", errors="ignore")
+            for tok in forbidden:
+                if tok in text:
+                    hits.append(f"{p.relative_to(REPO_ROOT)}: {tok}")
+        self.assertEqual(hits, [], f"Forbidden host tokens found: {hits}")
 
     def test_pacman_core_declares_xhost_xprop_and_pciutils(self):
         pkgs = (REPO_ROOT / "packages/pacman-core.txt").read_text(encoding="utf-8").splitlines()

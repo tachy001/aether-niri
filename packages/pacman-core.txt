@@ -6,7 +6,10 @@ xorg-xprop
 xdg-desktop-portal
 xdg-desktop-portal-gnome
 xdg-desktop-portal-gtk
+xdg-terminal-exec
 wl-clipboard
+slurp
+fuzzel
 libnotify
 kitty
 fish
@@ -22,9 +25,13 @@ inter-font
 noto-fonts
 noto-fonts-cjk
 noto-fonts-emoji
+papirus-icon-theme
 adw-gtk-theme
+qt5-wayland
+qt6-wayland
 pipewire-pulse
 networkmanager
+wpa_supplicant
 upower
 udisks2
 power-profiles-daemon

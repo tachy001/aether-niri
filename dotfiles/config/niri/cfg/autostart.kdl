@@ -1,11 +1,17 @@
 // 单实例启动 Mandara Shell（截图快门声/剪贴板/OSD/通知/Polkit/Idle 均由 Mandara 统一接管）
 spawn-sh-at-startup "pgrep -x mandara >/dev/null || exec mandara"
 
-// 录屏与 Portal 环境同步（来自 shorin-dux-niri）
-spawn-sh-at-startup "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=niri LANG LANGUAGE LC_MESSAGES && /usr/lib/xdg-desktop-portal-gnome"
+// 录屏、Portal 与 Fcitx5 输入法环境同步
+spawn-sh-at-startup "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=niri LANG LANGUAGE LC_MESSAGES XMODIFIERS QT_IM_MODULE QT_IM_MODULES SDL_IM_MODULE && /usr/lib/xdg-desktop-portal-gnome"
 
 // GNOME Tracker 修复
 spawn-sh-at-startup "systemctl --user set-environment XDG_SESSION_CLASS=user"
 
 // 允许 root 通过当前用户的 XWayland 打开图形窗口（如 btrfs-assistant / gparted）
 spawn-at-startup "xhost" "+si:localuser:root"
+
+// 侧边小屏自动重排守护进程（niri-sidebar，未安装时自动跳过）
+spawn-sh-at-startup "command -v niri-sidebar >/dev/null 2>&1 && exec niri-sidebar listen"
+
+// Nirius 守护进程（跨工作区跟随窗口 & 一键聚焦应用，未安装时自动跳过）
+spawn-sh-at-startup "command -v niriusd >/dev/null 2>&1 && exec niriusd"

@@ -11,6 +11,7 @@ YES=false
 SKIP_PACKAGES=false
 SKIP_RECOMMENDED=false
 WITH_SKWIR_MIME=false
+WITH_SHORIN_EXTRAS=false
 CLEAN_CONFLICTS=false
 PROFILE="auto"
 GPU_TIER="auto"
@@ -25,7 +26,8 @@ usage() {
   -y, --yes                跳过交互确认
   --skip-packages          跳过软件包安装（仅部署配置文件与自适应适配）
   --skip-recommended       仅安装核心依赖与 Mandara（跳过推荐应用）
-  --with-skwir-mime        将图片/视频/音乐/文本/文档默认打开方式统一设为 skwir view
+  --with-skwir-mime        将图片/视频/音乐/文本/文档/压缩包默认打开方式统一设为 skwir view
+  --with-shorin-extras     额外安装 packages/shorin-optional.txt 中的增强工具（niri-sidebar/nirius/wl-longshot/shorin-contrib 等）
   --clean-conflicts        停用冲突的旧通知/状态栏/OSD 守护进程（mako/dunst/swaync/swayosd/dms/swww/wlsunset）
   --profile <name>         强制指定分辨率档位: auto | compact-768p | fhd-1080p | qhd-1440p | uhd-4k
   --gpu-tier <tier>        强制指定性能档位: auto | low | high
@@ -41,6 +43,7 @@ while [[ $# -gt 0 ]]; do
         --skip-packages) SKIP_PACKAGES=true ;;
         --skip-recommended) SKIP_RECOMMENDED=true ;;
         --with-skwir-mime) WITH_SKWIR_MIME=true ;;
+        --with-shorin-extras) WITH_SHORIN_EXTRAS=true ;;
         --clean-conflicts) CLEAN_CONFLICTS=true ;;
         --profile)
             if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
@@ -163,14 +166,26 @@ record_target() {
     fi
 }
 
-for p in niri mandara kitty fastfetch yazi btop cava fontconfig gtk-3.0 gtk-4.0 skwir xdg-desktop-portal fish/conf.d/mandara-niri.fish starship.toml; do
+for p in niri niri-sidebar mandara kitty fastfetch fuzzel yazi btop cava fontconfig gtk-3.0 gtk-4.0 mpv skwir xdg-desktop-portal fcitx5 qq-flags.conf xdg-terminals.list fish/conf.d/mandara-niri.fish fish/conf.d/shorin-extras.fish fish/functions/f.fish fish/functions/fwatch.fish fish/functions/apt.fish starship.toml; do
     record_target ".config/$p"
 done
 if $WITH_SKWIR_MIME; then
     record_target ".config/mimeapps.list"
 fi
+record_target ".vimrc"
+record_target ".gtkrc-2.0"
 record_target ".local/bin/dark-fm"
+record_target ".local/bin/random-anime-wallpaper-mandara"
+record_target ".local/bin/batch-download-wallpapers"
+record_target ".local/bin/wl-longshot-accent"
+record_target ".local/bin/xterm"
 record_target ".local/share/dark-gtk-config"
+record_target ".local/share/fcitx5/rime/default.custom.yaml"
+record_target ".local/share/fcitx5/rime/rime_ice.custom.yaml"
+record_target ".local/share/applications/wl-longshot.desktop"
+record_target ".local/share/applications/qq.desktop"
+record_target "Templates/new"
+record_target "Templates/new.sh"
 record_target ".cache/wal/colors.json"
 for dname in thunar.desktop org.gnome.Nautilus.desktop firefox.desktop; do
     if [ -f "/usr/share/applications/$dname" ]; then
@@ -323,7 +338,30 @@ if ! $SKIP_PACKAGES; then
             fi
         fi
 
+        if $WITH_SHORIN_EXTRAS && [ -f "$REPO_ROOT/packages/shorin-optional.txt" ]; then
+            if [ -n "$AUR_HELPER" ]; then
+                OPT_PKGS=$(read_pkgs "$REPO_ROOT/packages/shorin-optional.txt")
+                echo "[2/6] 使用 $AUR_HELPER 安装可选增强包 (shorin-optional.txt)..."
+                # shellcheck disable=SC2086
+                $AUR_HELPER -S --needed --noconfirm $OPT_PKGS || echo "[WARN] 部分可选增强包未成功安装，跳过继续。" >&2
+            else
+                echo "[WARN] 未检测到 yay 或 paru，跳过 packages/shorin-optional.txt。" >&2
+            fi
+        fi
+
+        # 硬件/网络/Firefox 全局策略配置（仅在真实装包模式下执行）
+        echo "i2c-dev" | sudo tee /etc/modules-load.d/i2c-dev.conf >/dev/null || true
+        sudo modprobe i2c-dev 2>/dev/null || true
+        sudo gpasswd -a "$USER" i2c >/dev/null 2>&1 || true
+
+        if [ -f "$DOTS/firefox/policies.json" ]; then
+            sudo mkdir -p /etc/firefox/policies
+            sudo chmod 755 /etc/firefox/policies
+            sudo install -m 644 "$DOTS/firefox/policies.json" /etc/firefox/policies/policies.json
+        fi
+
         sudo systemctl enable --now power-profiles-daemon.service 2>/dev/null || true
+        sudo systemctl enable wpa_supplicant.service NetworkManager.service 2>/dev/null || true
     else
         echo "[WARN] 未检测到 pacman，跳过自动装包（可加 --skip-packages）。"
     fi
@@ -406,7 +444,15 @@ if [ -f "$HOME/.config/niri/cfg/custom__custom__.kdl" ]; then
     cp -a "$HOME/.config/niri/cfg/custom__custom__.kdl" "$SAVED_CUSTOM_KDL"
 fi
 
-for dir_item in niri mandara kitty fastfetch yazi btop cava fontconfig gtk-3.0 gtk-4.0 skwir xdg-desktop-portal; do
+# 避免运行中的 fcitx5 退出时覆盖新写入的 profile
+if [[ -z "${AETHER_NO_SIGNAL:-}" ]]; then
+    systemctl --user stop app-org.fcitx.Fcitx5@autostart.service 2>/dev/null || true
+    pkill -x fcitx5 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x fcitx5 >/dev/null 2>&1 || break; sleep 0.2; done
+    pkill -9 -x fcitx5 2>/dev/null || true
+fi
+
+for dir_item in niri niri-sidebar mandara kitty fastfetch fuzzel yazi btop cava fontconfig gtk-3.0 gtk-4.0 mpv skwir xdg-desktop-portal fcitx5; do
     deploy_dir "$DOTS/config/$dir_item" "$HOME/.config/$dir_item"
 done
 if [ -n "$SAVED_CUSTOM_KDL" ]; then
@@ -416,11 +462,35 @@ if [ -n "$SAVED_CUSTOM_KDL" ]; then
     SAVED_CUSTOM_KDL=""
 fi
 
-mkdir -p "$HOME/.config/fish/conf.d"
+mkdir -p "$HOME/.config/fish/conf.d" "$HOME/.config/fish/functions" "$HOME/.local/share/fcitx5/rime" "$HOME/Templates"
 prepare_deploy_target "$HOME/.config/fish/conf.d/mandara-niri.fish"
 cp -f "$DOTS/config/fish/conf.d/mandara-niri.fish" "$HOME/.config/fish/conf.d/mandara-niri.fish"
+prepare_deploy_target "$HOME/.config/fish/conf.d/shorin-extras.fish"
+cp -f "$DOTS/config/fish/conf.d/shorin-extras.fish" "$HOME/.config/fish/conf.d/shorin-extras.fish"
+for fn in f.fish fwatch.fish apt.fish; do
+    prepare_deploy_target "$HOME/.config/fish/functions/$fn"
+    cp -f "$DOTS/config/fish/functions/$fn" "$HOME/.config/fish/functions/$fn"
+done
 prepare_deploy_target "$HOME/.config/starship.toml"
 cp -f "$DOTS/config/starship.toml" "$HOME/.config/starship.toml"
+prepare_deploy_target "$HOME/.config/qq-flags.conf"
+cp -f "$DOTS/config/qq-flags.conf" "$HOME/.config/qq-flags.conf"
+prepare_deploy_target "$HOME/.config/xdg-terminals.list"
+cp -f "$DOTS/config/xdg-terminals.list" "$HOME/.config/xdg-terminals.list"
+prepare_deploy_target "$HOME/.vimrc"
+cp -f "$DOTS/home/.vimrc" "$HOME/.vimrc"
+prepare_deploy_target "$HOME/.gtkrc-2.0"
+cp -f "$DOTS/home/.gtkrc-2.0" "$HOME/.gtkrc-2.0"
+for rf in default.custom.yaml rime_ice.custom.yaml; do
+    prepare_deploy_target "$HOME/.local/share/fcitx5/rime/$rf"
+    cp -f "$DOTS/local-share/fcitx5/rime/$rf" "$HOME/.local/share/fcitx5/rime/$rf"
+done
+if [ ! -e "$HOME/Templates/new" ] && [ ! -L "$HOME/Templates/new" ]; then
+    touch "$HOME/Templates/new"
+fi
+if [ ! -e "$HOME/Templates/new.sh" ] && [ ! -L "$HOME/Templates/new.sh" ]; then
+    printf '#!/usr/bin/env bash\n' > "$HOME/Templates/new.sh" && chmod +x "$HOME/Templates/new.sh"
+fi
 
 if $WITH_SKWIR_MIME && [ -f "$DOTS/config/mimeapps.list" ]; then
     # 不提前删除符号链接，先读取原关联，再用 tmp_path.replace() 原子替换，绝不改写外部目标
@@ -456,9 +526,16 @@ tmp_path.replace(dst_path)
 PYMIME
 fi
 
-prepare_deploy_target "$HOME/.local/bin/dark-fm"
-cp -f "$DOTS/local-bin/dark-fm" "$HOME/.local/bin/dark-fm"
-chmod +x "$HOME/.local/bin/dark-fm" "$HOME/.config/niri/scripts/"*
+for lb in dark-fm random-anime-wallpaper-mandara batch-download-wallpapers wl-longshot-accent; do
+    prepare_deploy_target "$HOME/.local/bin/$lb"
+    cp -f "$DOTS/local-bin/$lb" "$HOME/.local/bin/$lb"
+    chmod +x "$HOME/.local/bin/$lb"
+done
+chmod +x "$HOME/.config/niri/scripts/"*
+if [ -x /usr/bin/kitty ]; then
+    prepare_deploy_target "$HOME/.local/bin/xterm"
+    ln -sfn /usr/bin/kitty "$HOME/.local/bin/xterm"
+fi
 
 # 渲染 __HOME__ 模板（使用字面量替换，避免 sed 分隔符与 & / \ 转义问题）
 render_tmpl() {
@@ -474,6 +551,11 @@ PYTMPL
 render_tmpl "$HOME/.config/niri/config.kdl.tmpl" "$HOME/.config/niri/config.kdl"
 render_tmpl "$HOME/.config/niri/cfg/keybinds.kdl.tmpl" "$HOME/.config/niri/cfg/keybinds.kdl"
 render_tmpl "$HOME/.config/mandara/config.toml.tmpl" "$HOME/.config/mandara/config.toml"
+if [ -f "$DOTS/local-share/applications/wl-longshot.desktop.tmpl" ]; then
+    prepare_deploy_target "$HOME/.local/share/applications/wl-longshot.desktop"
+    cp -f "$DOTS/local-share/applications/wl-longshot.desktop.tmpl" "$HOME/.local/share/applications/wl-longshot.desktop.tmpl"
+    render_tmpl "$HOME/.local/share/applications/wl-longshot.desktop.tmpl" "$HOME/.local/share/applications/wl-longshot.desktop"
+fi
 
 # 默认壁纸
 for wp in "$ASSETS"/wallpapers/default-wallpaper.*; do
@@ -532,7 +614,39 @@ if [ -f "/usr/share/applications/firefox.desktop" ]; then
     prepare_deploy_target "$HOME/.local/share/applications/firefox.desktop"
     patch_desktop_exec "/usr/share/applications/firefox.desktop" "$HOME/.local/share/applications/firefox.desktop" "env GTK_THEME=adw-gtk3-dark "
 fi
+if [ -f "/usr/share/applications/qq.desktop" ] && [ -f "/usr/share/applications/linuxqq-wayland-fix.desktop" ]; then
+    prepare_deploy_target "$HOME/.local/share/applications/qq.desktop"
+    cp -f "/usr/share/applications/qq.desktop" "$HOME/.local/share/applications/qq.desktop"
+    if grep -q '^NoDisplay=' "$HOME/.local/share/applications/qq.desktop"; then
+        sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$HOME/.local/share/applications/qq.desktop"
+    else
+        printf '\nNoDisplay=true\n' >> "$HOME/.local/share/applications/qq.desktop"
+    fi
+fi
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+
+# Flatpak 深色主题与中文字体穿透（测试模式下跳过）
+if [[ -z "${AETHER_NO_SIGNAL:-}" ]] && command -v flatpak >/dev/null 2>&1; then
+    mkdir -p "$HOME/.local/share/themes"
+    for tname in adw-gtk3 adw-gtk3-dark; do
+        if [ -d "/usr/share/themes/$tname" ]; then
+            mkdir -p "$HOME/.local/share/themes/$tname"
+            cp -au "/usr/share/themes/$tname"/. "$HOME/.local/share/themes/$tname/" 2>/dev/null || true
+        fi
+    done
+    flatpak override --user --filesystem=xdg-data/themes 2>/dev/null || true
+    flatpak override --user --filesystem="$HOME/.themes" 2>/dev/null || true
+    flatpak override --user --filesystem=xdg-config/gtk-4.0 2>/dev/null || true
+    flatpak override --user --filesystem=xdg-config/gtk-3.0 2>/dev/null || true
+    flatpak override --user --filesystem=xdg-config/fontconfig 2>/dev/null || true
+fi
+
+# Shorin 配套工具初始化（仅在真实环境下且工具已安装时运行）
+if [[ -z "${AETHER_NO_SIGNAL:-}" ]]; then
+    command -v shorin >/dev/null 2>&1 && shorin link >/dev/null 2>&1 || true
+    command -v litemiyu >/dev/null 2>&1 && litemiyu shellhook install --shell fish --replace >/dev/null 2>&1 || true
+    command -v rime-llm-config >/dev/null 2>&1 && rime-llm-config init </dev/null >/dev/null 2>&1 || true
+fi
 
 # Firefox 深色极简主页注入（自动适配 ~/.config/mozilla 与 ~/.mozilla，跳过 $HOME 外未备份 profile）
 while IFS= read -r prof; do
@@ -561,6 +675,9 @@ echo "[6/6] 生成深色动态终端配色并校验 Niri 配置..."
 "$HOME/.config/niri/scripts/mandara-theme-reload" --sync || true
 if command -v niri >/dev/null 2>&1; then
     niri validate -c "$HOME/.config/niri/config.kdl"
+fi
+if [[ -z "${AETHER_NO_SIGNAL:-}" ]] && [ -n "${WAYLAND_DISPLAY:-}" ] && command -v fcitx5 >/dev/null 2>&1; then
+    pgrep -x fcitx5 >/dev/null 2>&1 || (nohup fcitx5 -d >/dev/null 2>&1 &)
 fi
 if command -v mandara >/dev/null 2>&1 && pgrep -x mandara >/dev/null 2>&1; then
     mandara msg compositor sync 2>/dev/null || true

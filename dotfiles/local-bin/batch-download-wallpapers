@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Multi-threaded batch random wallpaper downloader with SHA-256 deduplication."""
+
+import argparse
+import hashlib
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+DEFAULT_URL = "https://t.alcy.cc/pc/"
+DEFAULT_DIR = Path.home() / "Pictures" / "Wallpapers" / "api-random-download"
+USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+
+
+def detect_image_ext(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def hash_existing_files(directory: Path) -> set[str]:
+    hashes: set[str] = set()
+    for p in directory.iterdir():
+        if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+            try:
+                hashes.add(hashlib.sha256(p.read_bytes()).hexdigest())
+            except OSError:
+                pass
+    return hashes
+
+
+def find_magick() -> str | None:
+    return shutil.which("magick") or shutil.which("convert")
+
+
+def convert_to_png(magick_bin: str, src: Path, dst: Path) -> bool:
+    try:
+        res = subprocess.run([magick_bin, str(src), str(dst)], check=False, capture_output=True)
+        return res.returncode == 0 and dst.exists() and dst.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def download_once(url: str, timeout: int, min_bytes: int) -> tuple[bytes | None, str | None, str]:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return None, None, f"network error: {exc}"
+
+    if len(data) < min_bytes:
+        return None, None, f"file too small ({len(data)} B)"
+
+    ext = detect_image_ext(data)
+    if ext is None:
+        return None, None, "invalid image format"
+
+    return data, ext, "ok"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="多线程批量下载随机壁纸（自动 SHA-256 去重，可直接配合 Mandara 轮播使用）"
+    )
+    parser.add_argument("-n", "--count", type=int, default=20, help="目标新增不重复壁纸数量（默认 20）")
+    parser.add_argument("-w", "--workers", type=int, default=6, help="并发线程数 1-16（默认 6）")
+    parser.add_argument("-o", "--output", type=Path, default=DEFAULT_DIR, help=f"保存目录（默认 {DEFAULT_DIR}）")
+    parser.add_argument("-u", "--url", type=str, default=DEFAULT_URL, help=f"随机壁纸 API（默认 {DEFAULT_URL}）")
+    parser.add_argument("--min-kb", type=int, default=30, help="最小有效文件大小 KB（默认 30）")
+    parser.add_argument("--timeout", type=int, default=25, help="单次请求超时秒数（默认 25）")
+    parser.add_argument("--png", action="store_true", help="使用 ImageMagick 将非 PNG 图片转换为 PNG")
+    args = parser.parse_args()
+
+    if args.count <= 0:
+        print("Error: --count 必须大于 0", file=sys.stderr)
+        return 1
+
+    workers = max(1, min(16, args.workers))
+    min_bytes = max(1, args.min_kb) * 1024
+    out_dir: Path = args.output.expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    magick_bin = None
+    if args.png:
+        magick_bin = find_magick()
+        if not magick_bin:
+            print("Warning: 未找到 ImageMagick (magick/convert)，将保留原始格式。", file=sys.stderr)
+
+    print(f"正在扫描已有壁纸进行去重: {out_dir}")
+    seen_hashes = hash_existing_files(out_dir)
+    print(f"已有 {len(seen_hashes)} 张壁纸 | 目标新增: {args.count} 张 | 并发线程: {workers}")
+
+    lock = threading.Lock()
+    saved = 0
+    dups = 0
+    failed = 0
+    attempts = 0
+    max_attempts = max(args.count * 3, args.count + 10)
+    t0 = time.monotonic()
+
+    def task(_idx: int) -> str:
+        nonlocal saved, dups, failed
+        data, ext, status = download_once(args.url, args.timeout, min_bytes)
+        if data is None or ext is None:
+            with lock:
+                failed += 1
+                print(f"  [FAIL] {status}", flush=True)
+            return "fail"
+
+        digest = hashlib.sha256(data).hexdigest()
+        with lock:
+            if saved >= args.count:
+                return "skip"
+            if digest in seen_hashes:
+                dups += 1
+                print(f"  [DUP ] 跳过重复 ({digest[:8]})", flush=True)
+                return "dup"
+            seen_hashes.add(digest)
+            saved += 1
+            cur = saved
+
+        stamp = f"{int(time.time())}_{digest[:10]}"
+        if magick_bin and ext != ".png":
+            tmp_path = out_dir / f"wall_{stamp}.tmp{ext}"
+            final_path = out_dir / f"wall_{stamp}.png"
+            tmp_path.write_bytes(data)
+            if convert_to_png(magick_bin, tmp_path, final_path):
+                tmp_path.unlink(missing_ok=True)
+            else:
+                final_path = out_dir / f"wall_{stamp}{ext}"
+                tmp_path.replace(final_path)
+        else:
+            final_path = out_dir / f"wall_{stamp}{ext}"
+            final_path.write_bytes(data)
+
+        size_kb = final_path.stat().st_size / 1024
+        with lock:
+            print(f"  [OK {cur:>2}/{args.count}] {final_path.name} ({size_kb:.0f} KB)", flush=True)
+        return "ok"
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = set()
+        while True:
+            with lock:
+                done_enough = saved >= args.count
+            if done_enough or attempts >= max_attempts:
+                break
+            while len(pending) < workers and attempts < max_attempts:
+                with lock:
+                    if saved + len(pending) >= args.count:
+                        break
+                attempts += 1
+                pending.add(pool.submit(task, attempts))
+            if not pending:
+                break
+            for fut in as_completed(list(pending), timeout=args.timeout + 10):
+                pending.discard(fut)
+                try:
+                    fut.result()
+                except Exception as exc:
+                    with lock:
+                        failed += 1
+                        print(f"  [ERR ] {exc}", flush=True)
+                break
+
+        for fut in as_completed(list(pending)):
+            try:
+                fut.result()
+            except Exception:
+                pass
+
+    elapsed = time.monotonic() - t0
+    print(f"\n完成! 新增: {saved} | 重复跳过: {dups} | 失败: {failed} | 耗时: {elapsed:.1f}s")
+    print(f"保存目录: {out_dir}")
+    return 0 if saved > 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
