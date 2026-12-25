@@ -242,7 +242,7 @@ if out.options("Default Applications"):
 PYMIME
 fi
 
-for lb in dark-fm random-anime-wallpaper-mandara batch-download-wallpapers organize-wallpapers wl-longshot-accent; do
+for lb in dark-fm random-anime-wallpaper-mandara batch-download-wallpapers organize-wallpapers paste-clipboard-image wl-longshot-accent; do
     if [ -f "$HOST_HOME/.local/bin/$lb" ]; then
         cp -f "$HOST_HOME/.local/bin/$lb" "$DOTS/local-bin/$lb"
         chmod +x "$DOTS/local-bin/$lb"

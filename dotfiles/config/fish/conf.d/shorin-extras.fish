@@ -5,6 +5,7 @@ if status is-interactive
     abbr -a reboot 'systemctl reboot'
     abbr -a bwall batch-download-wallpapers
     abbr -a owall organize-wallpapers
+    abbr -a pimg 'paste-clipboard-image .'
     function 滚
         sysup $argv
     end

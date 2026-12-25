@@ -192,6 +192,7 @@ record_target ".local/bin/dark-fm"
 record_target ".local/bin/random-anime-wallpaper-mandara"
 record_target ".local/bin/batch-download-wallpapers"
 record_target ".local/bin/organize-wallpapers"
+record_target ".local/bin/paste-clipboard-image"
 record_target ".local/bin/wl-longshot-accent"
 record_target ".local/bin/xterm"
 record_target ".local/share/dark-gtk-config"
@@ -553,7 +554,7 @@ tmp_path.replace(dst_path)
 PYMIME
 fi
 
-for lb in dark-fm random-anime-wallpaper-mandara batch-download-wallpapers organize-wallpapers wl-longshot-accent; do
+for lb in dark-fm random-anime-wallpaper-mandara batch-download-wallpapers organize-wallpapers paste-clipboard-image wl-longshot-accent; do
     prepare_deploy_target "$HOME/.local/bin/$lb"
     cp -f "$DOTS/local-bin/$lb" "$HOME/.local/bin/$lb"
     chmod +x "$HOME/.local/bin/$lb"

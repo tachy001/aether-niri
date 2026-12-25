@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Save an image from the Wayland clipboard to a local file and copy its file:// URI."""
+
+import argparse
+import datetime as dt
+import shutil
+import subprocess
+import sys
+import urllib.parse
+from pathlib import Path
+
+MIME_PRIORITY = (
+    ("image/png", ".png"),
+    ("image/webp", ".webp"),
+    ("image/jpeg", ".jpg"),
+    ("image/gif", ".gif"),
+    ("image/bmp", ".bmp"),
+)
+DEFAULT_DIR = Path.home() / "Pictures" / "Clipboard"
+
+
+def notify(title: str, body: str, urgency: str = "normal") -> None:
+    if shutil.which("notify-send"):
+        subprocess.run(
+            ["notify-send", "-u", urgency, title, body],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def pick_clipboard_image_mime() -> tuple[str, str] | None:
+    res = subprocess.run(
+        ["wl-paste", "--list-types"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        return None
+    available = {ln.strip() for ln in res.stdout.splitlines() if ln.strip()}
+    for mime, ext in MIME_PRIORITY:
+        if mime in available:
+            return mime, ext
+    return None
+
+
+def unique_target_path(target_dir: Path, ext: str) -> Path:
+    stamp = dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    cand = target_dir / f"clip_{stamp}{ext}"
+    idx = 1
+    while cand.exists():
+        cand = target_dir / f"clip_{stamp}_{idx}{ext}"
+        idx += 1
+    return cand
+
+
+def set_clipboard_uri(file_path: Path) -> None:
+    uri = "file://" + urllib.parse.quote(str(file_path.resolve())) + "\r\n"
+    proc = subprocess.Popen(
+        ["wl-copy", "--type", "text/uri-list"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    if proc.stdin is not None:
+        proc.stdin.write(uri.encode("utf-8"))
+        proc.stdin.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="将 Wayland 剪贴板中的图片保存为本地文件，并转换为 file:// URI 以便在文件管理器 Ctrl+V 粘贴"
+    )
+    parser.add_argument(
+        "target_dir",
+        nargs="?",
+        type=Path,
+        default=DEFAULT_DIR,
+        help=f"保存目录（默认 {DEFAULT_DIR}）",
+    )
+    parser.add_argument(
+        "--no-uri",
+        action="store_true",
+        help="仅保存文件，不覆盖剪贴板为 file:// URI",
+    )
+    args = parser.parse_args()
+
+    found = pick_clipboard_image_mime()
+    if found is None:
+        msg = "剪贴板中没有图片"
+        notify("剪贴板图片", msg, urgency="low")
+        print(msg, file=sys.stderr)
+        return 1
+
+    mime, ext = found
+    target_dir = args.target_dir.expanduser().resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    data_res = subprocess.run(
+        ["wl-paste", "--no-newline", "--type", mime],
+        check=False,
+        capture_output=True,
+    )
+    if data_res.returncode != 0 or not data_res.stdout:
+        msg = f"读取剪贴板图片失败 ({mime})"
+        notify("剪贴板图片", msg, urgency="critical")
+        print(msg, file=sys.stderr)
+        return 1
+
+    out_path = unique_target_path(target_dir, ext)
+    out_path.write_bytes(data_res.stdout)
+
+    if not args.no_uri:
+        set_clipboard_uri(out_path)
+        notify("剪贴板图片已保存", f"{out_path.name}\n已转为文件引用，可直接 Ctrl+V 粘贴到文件管理器")
+    else:
+        notify("剪贴板图片已保存", str(out_path))
+
+    print(out_path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
