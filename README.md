@@ -89,7 +89,7 @@ cd aether-niri
 | `Mod+Shift+Q` / `Mod+Shift+W` | 快速聚焦 QQ / 微信（`nirius`） |
 | `Mod+Shift+S` / `Print` | Mandara 区域截图 / 全屏截图 |
 | `Mod+Ctrl+Shift+S` | 鼠标点选任意窗口截图（`mandara msg screenshot pick-window`） |
-| `Mod+Alt+V` | 剪贴板文件/图片/文本存为本地文件并转为 `file://` URI（终端可用 `pclip` / `pimg` 存到当前目录） |
+| `Mod+Y` | 剪贴板文件/图片/文本存为本地文件并转为 `file://` URI（终端可用 `pclip` / `pimg` 存到当前目录） |
 | `Mod+Alt+S` | 滚动长截图（`wl-longshot-menu`） |
 | `Mod+F3` / `Mod+Shift+F3` | 录屏开关 / 暂停继续 |
 | `Mod+F5` / `Mod+F8` | Btrfs 快速存档 / 快速读档 |
